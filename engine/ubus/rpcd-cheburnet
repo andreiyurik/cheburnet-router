@@ -15,6 +15,7 @@ import { stdin, readfile, writefile, unlink, access, chmod, mkdir } from "fs";
 import { sh, run_stdin, shellquote } from "../lib/proc.uc";
 import { list_descriptor, validate_request, requires_token, make_error } from "./ubus.uc";
 import { cidr_overlap, suggest_lan, valid_lan_ip } from "../preflight/preflight.uc";
+import { set_names, default_opts } from "../routing/routing.uc";
 import { default_provider, describe, catalog_for_ui } from "../steps/doh/providers.uc";
 import { owned_sections as dns_owned_sections } from "../steps/dns/dns.uc";
 import { default_protocol, tunnel_info, tunnel_health, is_legacy } from "../install/install.uc";
@@ -129,6 +130,14 @@ function reapply_dns(cfg) {
 	return run_step(engine_cli("steps/dns/apply.uc"), payload);
 }
 
+function forget_removed_direct_ips(before, after) {
+	let removed = filter(before, (d) => index(after, d) < 0);
+	if (length(removed) == 0)
+		return;
+	let o = default_opts();
+	for (let set_name in set_names())
+		sh(sprintf("nft flush set %s %s %s 2>/dev/null", o.family, o.fw_table, set_name));
+}
 
 // Человеческое имя протокола для сообщений об ошибках (панель показывает их как есть).
 const PROTO_NAMES = { awg: "AmneziaWG", reality: "VLESS+Reality", hysteria2: "Hysteria2" };
@@ -439,11 +448,13 @@ function m_update_list(v) {
 
 	// Пересобрать финальные домены (user + новый кэш) и переприменить DNS-шаг.
 	let cfg = load_cfg();
+	let before = cfg.domains;
 	cfg.domains = assemble_domains(cfg.user_domains);
-	save_cfg(cfg);
 	let rc_dns = reapply_dns(cfg);
 	if (rc_dns != 0)
-		respond(make_error("список обновлён, но DNS-шаг не применился", { dns: rc_dns }));
+		respond(make_error("список скачан, но DNS-шаг не применился — попробуйте ещё раз", { dns: rc_dns }));
+	save_cfg(cfg);
+	forget_removed_direct_ips(before, cfg.domains);
 	respond({ status: "ok", direct_domains: length(cfg.domains) });
 }
 
@@ -481,6 +492,7 @@ function m_set_domains(v) {
 	if (rc != 0)
 		respond(make_error("список не применился — прежний оставлен (см. logread)", { dns: rc }));
 	save_cfg(next);
+	forget_removed_direct_ips(cfg.domains, next.domains);
 	// Панели — только СВОИ отброшенные записи: мусор из community-кэша не её дело.
 	let rejected = [];
 	for (let i = 0; i < length(asm.rejected); i++)

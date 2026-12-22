@@ -227,7 +227,9 @@ echo "  ✓ set_mode travel/home через rpcd: правила, kill-switch, �
 
 # ─── 7. Свой список сайтов правится из панели без переустановки ──────────────
 echo "→ ПРОВЕРКА 7: set_domains через rpcd — DNS-шаг переприменён, мусор назван, туннель не тронут"
-OUT="$(rpc set_domains '{"domains":["example.org","bad..name","ru"]}' | flat)"
+vm_ssh "nft add element inet fw4 direct '{ 203.0.113.77 }'" \
+    || { echo "  ✗ не удалось подложить выученный IP в набор direct"; exit 1; }
+OUT="$(rpc set_domains '{"domains":["example.org","bad..name",".ru"]}' | flat)"
 printf '%s\n' "$OUT" | grep -q '"status":"ok"' \
     || { echo "  ✗ set_domains через ubus не ответил ok: $OUT"; vm_ssh "logread | tail -20"; exit 1; }
 printf '%s\n' "$OUT" | grep -q '"rejected":\["bad..name"\]' \
@@ -236,6 +238,10 @@ vm_ssh "uci -q get dhcp.cheburnet_dns4.domain | grep -qw example.org" \
     || { echo "  ✗ новый домен не доехал до dnsmasq: $(vm_ssh 'uci -q get dhcp.cheburnet_dns4.domain')"; exit 1; }
 vm_ssh "uci -q get dhcp.cheburnet_dns4.domain | grep -qw example.com && exit 1; exit 0" \
     || { echo "  ✗ старый домен остался — список не заменён, а дописан"; exit 1; }
+vm_ssh "uci -q get dhcp.cheburnet_dns4.domain | grep -qw ru" \
+    || { echo "  ✗ зона «.ru» не доехала до dnsmasq как ru"; exit 1; }
+vm_ssh "nft list set inet fw4 direct | grep -q 203.0.113.77 && exit 1; exit 0" \
+    || { echo "  ✗ IP убранного сайта остался в наборе direct — трафик шёл бы мимо VPN"; exit 1; }
 vm_ssh "grep -q 'example.org' /etc/cheburnet/install.json" \
     || { echo "  ✗ список не сохранён в install.json"; exit 1; }
 vm_ssh "ip route show | grep -q '0.0.0.0/1 dev $TUN'" \

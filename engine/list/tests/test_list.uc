@@ -38,6 +38,12 @@ test("assemble: зона из одного слова из импорта → re
 	eq(r.stats.rejected, 1);
 	eq(r.rejected[0].raw, "com");
 });
+test("assemble: «.зона» и «*.зона» принимаются от пользователя, но не из импорта", () => {
+	let r = assemble([ ".ru", "*.kz", "ru" ], ".com\n*.net\n.ok.example\n", null);
+	deep_eq(r.domains, [ "ru", "kz", "ok.example" ]);
+	eq(r.stats.duplicates, 1);
+	eq(r.stats.rejected, 2);
+});
 test("assemble: пустые входы → пустой результат", () => {
 	let r = assemble(null, null, null);
 	deep_eq(r.domains, []);

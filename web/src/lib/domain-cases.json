@@ -1,0 +1,16 @@
+{
+  "accepted": [
+    ["ru", "ru", ".ru"], [".ru", "ru", ".ru"], ["*.ru", "ru", ".ru"], ["RU.", "ru", ".ru"], ["*.KZ", "kz", ".kz"], [".by", "by", ".by"], ["*.BY", "by", ".by"],
+    ["  Example.COM.  ", "example.com", "example.com"], ["*.example.com", "example.com", "example.com"],
+    ["www.example.com", "www.example.com", "www.example.com"], ["a.b.c.example.org", "a.b.c.example.org", "a.b.c.example.org"],
+    ["1.example", "1.example", "1.example"], ["xn--p1ai", "xn--p1ai", ".рф"]
+  ],
+  "browserOnly": [
+    ["рф", "xn--p1ai", ".рф"], [".рф", "xn--p1ai", ".рф"], ["*.РФ", "xn--p1ai", ".рф"],
+    ["пример.example", "xn--e1afmkfd.example", "пример.example"], ["münchen.example", "xn--mnchen-3ya.example", "münchen.example"],
+    ["https://Example.com/path?q=1#x", "example.com", "example.com"],
+    ["http://user:pw@example.com:8080/", "example.com", "example.com"], ["example.com/a@b", "example.com", "example.com"]
+  ],
+  "rejected": ["*", "!!!", "a b.com", "under_score.com", "-bad.com", "bad-.com", "a..b", "a*.example.com", "[::1]", "2001:db8::1", "%zz.com", "example.com\\", "example.com\\path", "sub.com\\a.b"],
+  "blank": ["", " ", ".", "*.", ".."]
+}

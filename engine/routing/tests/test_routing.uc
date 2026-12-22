@@ -4,6 +4,7 @@
 // Проверяем чистую логику: нормализацию/валидацию доменов, отбрасывание мусора (fail-safe),
 // дедуп, и три рендера в каждом режиме (home/travel, ipv6 on/off, hook prerouting/output).
 
+import { readfile } from "fs";
 import { test, eq, ok, deep_eq, summary } from "../../lib/assert.uc";
 import { normalize_domain, is_valid_domain, build_plan, set_names,
          render_dnsmasq, render_nft, render_iprules,
@@ -14,6 +15,28 @@ test("normalize: lowercase + trim + снятие корневой точки", (
 	eq(normalize_domain("  EXample.COM.  "), "example.com");
 	eq(normalize_domain("Example.Org"), "example.org");
 	eq(normalize_domain("trailing.dots..."), "trailing.dots");
+});
+
+test("normalize: зона с точкой или звёздочкой = та же зона", () => {
+	eq(normalize_domain(".ru"), "ru");
+	eq(normalize_domain("*.RU."), "ru");
+	eq(normalize_domain("*.example.com"), "example.com");
+	eq(normalize_domain("."), "");
+	eq(normalize_domain("a*.example.com"), "a*.example.com");
+	ok(!is_valid_domain(normalize_domain("*")));
+	ok(!is_valid_domain(normalize_domain("a*.example.com")));
+});
+
+test("общие с панелью примеры ввода: движок и браузер согласны", () => {
+	let cases = json(readfile(sourcepath(0, true) + "/../../../web/src/lib/domain-cases.json"));
+	for (let c in cases.accepted)
+		eq(normalize_domain(c[0]), c[1], c[0]);
+	for (let c in [ ...cases.accepted, ...cases.browserOnly ])
+		ok(is_valid_domain(c[1]) && normalize_domain(c[1]) == c[1], c[1]);
+	for (let raw in cases.rejected)
+		ok(!is_valid_domain(normalize_domain(raw)), raw);
+	for (let raw in cases.blank)
+		eq(normalize_domain(raw), "", raw);
 });
 
 // --- валидация ---

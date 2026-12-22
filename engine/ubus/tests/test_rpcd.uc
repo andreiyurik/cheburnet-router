@@ -433,6 +433,44 @@ test("set_domains: DNS-шаг получает user + импорт, install.json
 	eq(cfg.routing_opts.mode, "home", "остальная конфигурация не тронута");
 });
 
+test("set_domains: убранный домен стирает выученные IP, добавленный их не трогает", () => {
+	reset_sb();
+	let log = SB + "/nft.log";
+	writefile(BIN + "/nft", sprintf("#!/bin/sh\necho \"$*\" >> %s\n", shq(log)));
+	sh(sprintf("chmod +x %s/nft; rm -f %s", BIN, shq(log)));
+	let opts = { engine: stub_engine_domains(0), with_singbox: true };
+	put_cfg({ protocol: "awg", routing_opts: { mode: "home" }, user_domains: [ "ru" ], domains: [ "ru" ] });
+
+	eq(rpc("set_domains", { domains: [ "ru", ".kz" ] }, opts).status, "ok");
+	eq(readfile(log), null, "добавление не рвёт прямые соединения");
+
+	eq(rpc("set_domains", { domains: [ "*.kz" ] }, opts).status, "ok");
+	eq(readfile(log), "flush set inet fw4 direct\nflush set inet fw4 direct6\n");
+	unlink(BIN + "/nft");
+});
+
+test("update_list: DNS-шаг упал → список не записан, повтор стирает IP убранных доменов", () => {
+	reset_sb();
+	let log = SB + "/nft.log";
+	writefile(BIN + "/nft", sprintf("#!/bin/sh\necho \"$*\" >> %s\n", shq(log)));
+	sh(sprintf("chmod +x %s/nft; rm -f %s", BIN, shq(log)));
+	put_cfg({ protocol: "awg", routing_opts: { mode: "home" }, user_domains: [ "ru" ], domains: [ "ru", "gone.example" ] });
+	let run = (dns_rc) => {
+		let dir = stub_engine_domains(dns_rc);
+		writefile(dir + "/list/fetch.uc", "exit(0);\n");
+		return rpc("update_list", {}, { engine: dir, with_singbox: true });
+	};
+
+	err_has(run(1), "DNS-шаг не применился", "update_list");
+	eq(join(",", json(readfile(ETC + "/install.json")).domains), "ru,gone.example", "install.json отражает ПРИМЕНЁННОЕ");
+	eq(readfile(log), null);
+
+	eq(run(0).status, "ok");
+	eq(join(",", json(readfile(ETC + "/install.json")).domains), "ru");
+	eq(readfile(log), "flush set inet fw4 direct\nflush set inet fw4 direct6\n");
+	unlink(BIN + "/nft");
+});
+
 test("set_domains: DNS-шаг упал → прежний список остался, ошибка честная", () => {
 	reset_sb();
 	put_cfg({ protocol: "awg", routing_opts: { mode: "home" }, user_domains: [ "ru" ], domains: [ "ru" ] });

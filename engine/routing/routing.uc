@@ -44,14 +44,9 @@ function default_opts() {
 	return resolve_opts(null);
 }
 
-// normalize_domain(raw) — привести к каноничной форме для матчинга в dnsmasq:
-// trim, lowercase, снять завершающую корневую точку. НЕ валидирует — это is_valid_domain.
 function normalize_domain(raw) {
-	let s = lc(trim(raw));
-	// FQDN с корневой точкой (example.com.) и example.com — для нас один домен.
-	while (length(s) > 0 && substr(s, length(s) - 1) == ".")
-		s = substr(s, 0, length(s) - 1);
-	return s;
+	let s = replace(lc(trim(raw)), /^(\*?\.)+/, "");
+	return replace(s, /\.+$/, "");
 }
 
 // is_valid_domain(d) — true, если d пригоден как direct-домен dnsmasq. Требуем ASCII LDH:
