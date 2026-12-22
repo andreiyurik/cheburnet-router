@@ -56,14 +56,14 @@ try {
   }
   await shot(page, 'setup-filled');
 
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
   await page.waitForTimeout(1000);
 
   // 3. Confirm (или сразу installing)
   const confirmVisible = await page.getByText('Проверьте перед установкой').isVisible().catch(() => false);
   if (confirmVisible) {
     await shot(page, 'confirm');
-    await page.getByRole('button', { name: 'Установить' }).click();
+    await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
     await page.waitForTimeout(1000);
   }
 
@@ -99,7 +99,7 @@ try {
   const onPanel = await page.getByRole('heading', { name: 'Состояние' }).isVisible().catch(() => false);
   if (onPanel) {
     log('=== панель управления ===');
-    const rows = await page.locator('ul.status li').allTextContents().catch(() => []);
+    const rows = await page.locator('[data-slot=hero]').allTextContents().catch(() => []);
     rows.forEach((r) => log(`  ${r.replace(/\s+/g, ' ').trim()}`));
     await shot(page, 'panel');
   }

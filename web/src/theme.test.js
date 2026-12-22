@@ -54,6 +54,12 @@ const pairs = [
   ['destructive', 'muted', 4.5],
   ['destructive-foreground', 'destructive', 4.5], // текст залитой danger-кнопки
   ['warning', 'card', 4.5], // бейдж «недоступно», soft-провалы
+  ['foreground', 'tile-sky', 4.5],
+  ['foreground', 'tile-sun', 4.5],
+  ['foreground', 'tile-rose', 4.5],
+  ['foreground', 'tile-lilac', 4.5],
+  ['hero-foreground', 'hero-ok', 4.5],
+  ['hero-foreground', 'hero-bad', 4.5],
   ['primary', 'background', 3], // кольцо фокуса, активная точка степпера
 ];
 
@@ -62,6 +68,7 @@ const ROLES = [
   'primary', 'primary-foreground', 'secondary', 'secondary-foreground',
   'muted', 'muted-foreground', 'accent', 'accent-foreground',
   'destructive', 'destructive-foreground', 'success', 'warning', 'ring',
+  'tile-sky', 'tile-sun', 'tile-rose', 'tile-lilac', 'hero-ok', 'hero-bad', 'hero-foreground',
 ];
 
 it('оба тёмных блока синхронны (media и data-theme)', () => {

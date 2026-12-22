@@ -7,11 +7,7 @@
 //   • hard-провал (arch) → кнопки риска НЕТ вовсе (пакетов под платформу не существует);
 //   • панель честно помнит, что роутер поставлен с пропуском проверок.
 
-import { test, expect } from '@playwright/test';
-
-test.beforeEach(async ({ request }) => {
-  await request.post('/__reset');
-});
+import { test, expect } from './fixtures.js';
 
 const AWG_CONF = `[Interface]
 PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
@@ -47,7 +43,7 @@ test('слабое железо: объяснения → галочка → у�
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
 
   // Подтверждение повторяет оговорку — последняя точка, где можно передумать.
   await expect(page.getByText('стабильность не', { exact: false })).toBeVisible();
@@ -61,7 +57,7 @@ test('слабое железо: объяснения → галочка → у�
   // Панель помнит решение — это же первое, что видно на скриншоте статуса при разборе жалоб.
   await page.getByRole('button', { name: 'Открыть панель управления' }).click();
   await expect(page.getByRole('heading', { name: 'Состояние' })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('установлено по вашему решению', { exact: false })).toBeVisible();
+  await expect(page.getByText('стабильность не гарантируется', { exact: false })).toBeVisible();
 });
 
 test('неподдерживаемая платформа: кнопки риска нет — пропуск обещал бы невозможное', async ({ page, request }) => {

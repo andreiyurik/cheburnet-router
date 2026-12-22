@@ -9,10 +9,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   MIN_PASS, SSID_MAX, WIFI_KEY_MIN, WIFI_KEY_MAX,
-  parseDomains, validateSetup, explainFail, STEP_LABELS, installPlan,
+  validateSetup, explainFail, STEP_LABELS, installPlan,
   endpoint, tunnelSummary, dnsLabel, hs,
   softRisks, canOverride, SOFT_RISK, FORCED_LABELS,
-  heroKind, tunnelFallback, switchTargets, tunnelRowText,
+  heroKind, switchTargets, tunnelRowText,
   PROTOCOLS, PROTOCOL_ORDER, protocolList, protocolInfo,
   SUPPORT, checkConf,
   moveProfile, lastSwitchText,
@@ -50,16 +50,15 @@ function fields(over = {}) {
   };
 }
 
-describe('parseDomains', () => {
-  it('режет по строкам, запятым и пробелам, отбрасывая пустое', () => {
-    expect(parseDomains('ru\nexample.com, example.org  test.net')).toEqual([
-      'ru', 'example.com', 'example.org', 'test.net',
-    ]);
+describe('validateSetup: сайты напрямую', () => {
+  it('приводит естественный ввод к форме движка', () => {
+    const r = validateSetup(fields({ domainsText: '.ru\n*.kz\nрф\nhttps://example.com/x' }));
+    expect(r.args.domains).toEqual(['ru', 'kz', 'xn--p1ai', 'example.com']);
   });
-
-  it('пустой и чисто-пробельный вход → пустой список', () => {
-    expect(parseDomains('')).toEqual([]);
-    expect(parseDomains('  \n , ,\n')).toEqual([]);
+  it('не глотает негодную строку молча', () => {
+    const r = validateSetup(fields({ domainsText: 'ru\n!!!' }));
+    expect(r.field).toBe('domains');
+    expect(r.error).toContain('!!!');
   });
 });
 
@@ -373,7 +372,16 @@ describe('dnsLabel / hs — метки панели', () => {
 // Reality именно тогда, когда AmneziaWG не поднимается.
 // Full-тир как ЗАПАСНОЙ путь: панель обязана верно судить о туннеле любого протокола и вести к
 // подходящей замене именно тогда, когда активный туннель не поднимается.
-describe('heroKind / tunnelFallback / switchTargets / tunnelRowText — состояние туннеля в панели', () => {
+describe('heroKind: честный статус', () => {
+  const s = { installed: true, tunnel_health: 'up', dns_up: true, doh_up: true };
+  it.each([
+    [{}, 'up'], [{ dns_up: false }, 'dns'], [{ doh_up: false }, 'dns'],
+    [{ dns_up: undefined, doh_up: undefined }, 'up'],
+    [{ tunnel_health: 'down', dns_up: false }, 'down'], [{ paused: true, tunnel_health: 'down' }, 'paused'],
+  ])('%j → %s', (over, kind) => expect(heroKind({ ...s, ...over })).toBe(kind));
+});
+
+describe('heroKind / switchTargets / tunnelRowText — состояние туннеля в панели', () => {
   const st = (over = {}) => ({ installed: true, protocol: 'awg', tunnel_health: 'up', ...over });
 
   it('до установки баннера нет', () => {
@@ -404,15 +412,12 @@ describe('heroKind / tunnelFallback / switchTargets / tunnelRowText — сост
     expect(tunnelRowText(st({ tunnel_health: 'down', awg_handshake_age: null }))).toBe('нет ответа от сервера');
   });
 
-  it('с AWG уходить некуда: фолбэка и смены туннеля нет', () => {
-    expect(tunnelFallback(st({ tunnel_health: 'down' }))).toBe(null);
+  it('с AWG уходить некуда: смены туннеля нет', () => {
     expect(switchTargets(st())).toEqual([]);
-    expect(tunnelFallback({ installed: false })).toBe(null);
   });
 
   it('с legacy reality/hysteria2 — единственный путь на AmneziaWG', () => {
     for (const protocol of ['reality', 'hysteria2']) {
-      expect(tunnelFallback(st({ protocol }))).toEqual({ action: 'switch', targets: ['awg'] });
       expect(switchTargets(st({ protocol })).map((p) => p.id)).toEqual(['awg']);
     }
   });

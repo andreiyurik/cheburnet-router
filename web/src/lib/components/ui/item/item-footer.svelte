@@ -12,7 +12,7 @@
 <div
 	bind:this={ref}
 	data-slot="item-footer"
-	class={cn("flex basis-full items-center justify-between gap-2", className)}
+	class={cn("flex basis-full flex-wrap items-center gap-2", className)}
 	{...restProps}
 >
 	{@render children?.()}

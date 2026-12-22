@@ -3,6 +3,7 @@
   // initial («Назад» не теряет введённое); dnsProviders/dnsProviderDefault (каталог из status);
   // acceptRisk (soft-провалы preflight приняты — флаг едет в install). Туннель — только AmneziaWG (ADR 0010).
   import { MIN_PASS, SSID_MAX, WIFI_KEY_MIN, validateSetup, checkConf, PROTOCOLS } from '../logic.js';
+  import { parseDomainText, displayDomain, isZone } from '../domains.js';
   import * as Card from '$lib/components/ui/card/index.js';
   import * as Alert from '$lib/components/ui/alert/index.js';
   import Button from '$lib/components/ui/button/button.svelte';
@@ -41,11 +42,8 @@
   let ssid = $state(initial?.ssid ?? '');
   // svelte-ignore state_referenced_locally
   let wifiKey = $state(initial?.wifi_key ?? '');
-  // Direct-список предзаполнен зонной записью: dnsmasq матчит домены по суффиксу, поэтому одна
-  // запись верхнего уровня (например «ru») покрывает все домены этой зоны — без больших списков.
-  // Это редактируемый дефолт: содержимое списка решает пользователь.
   // svelte-ignore state_referenced_locally
-  let domainsText = $state(initial?.domains?.join('\n') ?? 'ru');
+  let domainsText = $state(initial?.domains?.map(displayDomain).join('\n') ?? '.ru\n.by');
   // Токен: ранее введённый → из ссылки (?token=…) → пусто (ручной ввод).
   // svelte-ignore state_referenced_locally
   let token = $state(initial?.token ?? urlToken ?? '');
@@ -56,6 +54,11 @@
   // DNS-фильтрация: выбранный провайдер (initial → ранее выбранный → дефолт каталога).
   // svelte-ignore state_referenced_locally
   let dnsProvider = $state(initial?.dns_provider ?? dnsProviderDefault ?? '');
+  let domainsOpen = $state(false);
+  const direct = $derived(parseDomainText(domainsText).domains);
+  const directSummary = $derived(direct.length === 0 ? 'Нет — всё через VPN'
+    : direct.slice(0, 3).map((d) => (isZone(d) ? `все сайты ${displayDomain(d)}` : displayDomain(d))).join(', ')
+      + (direct.length > 3 ? ` и ещё ${direct.length - 3}` : ''));
   let error = $state('');
   let errorField = $state(''); // виновное поле из validateSetup — подсветка + прокрутка
   const fieldEls = {}; // DOM-узлы полей по имени (bind:el), для scrollIntoView
@@ -102,6 +105,7 @@
     if (r.error) {
       error = r.error;
       errorField = r.field ?? '';
+      if (errorField === 'domains') domainsOpen = true;
       fieldEls[errorField]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -197,10 +201,10 @@
   <!-- Дефолты, которые трогают редко, — строками-итогами: видно значение, правка по нажатию. -->
   <Item.Group class="overflow-hidden rounded-lg border border-border divide-y divide-border">
     <DetailsGroup icon={Globe} summary="Сайты напрямую"
-                  description="{domainsText.split('\n').filter((d) => d.trim()).length} шт. — изменить">
-      <Field label="Сайты напрямую"
-             hint="Остальное — через туннель. Домен (example.com) покрывает и все его поддомены, каждый сайт — своей строкой.">
-        <Textarea bind:value={domainsText} rows="3" placeholder={'example.com\nexample.org'} />
+                  description={directSummary} bind:open={domainsOpen}>
+      <Field label="Сайты напрямую" bind:el={fieldEls.domains}
+             hint="Каждый адрес своей строкой, остальное пойдёт через VPN. Запись с точкой (.org) включает все сайты зоны.">
+        <Textarea bind:value={domainsText} rows="3" placeholder={'example.com\n.org'} aria-invalid={errorField === 'domains'} />
       </Field>
     </DetailsGroup>
     {#if dnsProviders.length > 0}
@@ -239,6 +243,6 @@
 
   <Card.Footer class="border-t border-border">
     <Button variant="outline" class="flex-1" onclick={onBack}>Назад</Button>
-    <Button size="lg" class="flex-[2]" onclick={submit}>Установить</Button>
+    <Button size="lg" class="flex-[2]" onclick={submit}>Далее</Button>
   </Card.Footer>
 </Card.Root>

@@ -6,6 +6,8 @@
 
 // Лимиты формы Setup. MIN_PASS зеркалит ubus-границу (install.root_password.minlen);
 // SSID/WPA-PSK — из стандартов (IEEE 802.11 / WPA).
+import { parseDomainText } from './domains.js';
+
 export const MIN_PASS = 8;
 export const SSID_MAX = 32;
 export const WIFI_KEY_MIN = 8;
@@ -21,20 +23,11 @@ export const SUPPORT = {
   donateUrl: 'https://pay.cloudtips.ru/p/61fe8ef3',
 };
 
-// --- Каталог туннельных протоколов (три оси покрытия, ADR 0004) ---
-// Зеркалит PROTOCOLS движка (engine/install/install.uc; синхронность стережёт engine-sync.test.js)
-// плюс то, чего в движке быть не должно: как объяснить протокол ЧЕЛОВЕКУ — от поломки, не от
-// названия. why — одна строка; whyMore — под «Подробнее»; sniff/sniffError —
-// дешёвая проверка формата ДО отправки (отказ движка стоит трёх минут установки и отката).
 export const PROTOCOLS = {
   awg: {
     id: 'awg',
     name: 'AmneziaWG',
     confKey: 'awg_conf',
-    // Симптом, при котором этот протокол — верный выбор.
-    symptom: 'Роутер слабый или хочется максимально быстро',
-    why: 'Считается прямо в ядре роутера: самая высокая скорость, минимум нагрузки.',
-    whyMore: 'Ядро маршрутизирует пакеты без промежуточной программы, поэтому процессор почти не греется, а скорость упирается в канал, а не в роутер.',
     // Что просим вставить.
     confLabel: 'VPN-конфиг (AmneziaWG, файл .conf)',
     confHint: 'Его выдаёт ваш VPN-провайдер (конфиг «для роутеров») или ваш собственный сервер.',
@@ -72,15 +65,6 @@ export function protocolList() {
 
 export function protocolInfo(id) {
   return PROTOCOLS[id] ?? PROTOCOLS.awg; // неизвестный → дефолт (fail-safe, как в движке)
-}
-
-// Direct-домены: по строке или через запятую → массив. Пустые/пробелы отбрасываем
-// (движок всё равно валидирует и отбрасывает мусор — fail-safe, см. routing.build_plan).
-export function parseDomains(text) {
-  return text
-    .split(/[\s,]+/)
-    .map((d) => d.trim())
-    .filter((d) => d.length > 0);
 }
 
 // --- Пропуск проверок железа («на свой страх и риск») ---
@@ -161,6 +145,10 @@ export function validateSetup(f) {
     }
   }
 
+  const direct = parseDomainText(f.domainsText);
+  if (direct.invalid.length > 0)
+    return { error: `Не похоже на адрес сайта: ${direct.invalid.slice(0, 3).join(', ')}. Нужно так: example.com или .ru`, field: 'domains' };
+
   if (f.token.trim().length === 0)
     return { error: 'Введите код установки — он напечатан в терминале после команды установки.', field: 'token' };
 
@@ -172,7 +160,7 @@ export function validateSetup(f) {
       root_password: f.rootPass,
       ...wifiArgs,
       ...(f.dnsProvider ? { dns_provider: f.dnsProvider } : {}),
-      domains: parseDomains(f.domainsText),
+      domains: direct.domains,
       // Согласие на пропуск soft-проверок железа несём до самой установки: preflight в движке
       // выполняется ЕЩЁ РАЗ перед snapshot'ом и без этого флага честно откажет.
       ...(f.acceptRisk ? { accept_risk: true } : {}),
@@ -315,20 +303,11 @@ export function dnsLabel(id, providers) {
 // Панель НЕ пересчитывает это сама: раньше она судила по AWG-рукопожатию и на рабочем Reality
 // показывала «VPN не работает», ведя заменять AWG-конфиг (движок такую замену и не принял бы).
 
-// heroKind(s) → какой главный баннер показать: 'none' | 'up' | 'down'. Протокол берётся отдельно
-// (heroProtocol), потому что ФОРМУЛИРОВКА зависит от него: у AWG есть доказательство «сервер
-// отвечал N сек назад», у Full-протоколов — только «туннель поднят», поэтому обещать «всё
-// работает» там нельзя (см. tunnel_health в engine/install/install.uc).
 export function heroKind(s) {
   if (!s?.installed) return 'none';
-  return s.tunnel_health === 'up' ? 'up' : 'down';
-}
-
-// tunnelFallback(s) → куда уйти, когда активный туннель не поднимается: с legacy Full-тира
-// (ADR 0010) — на AWG; с AWG уходить некуда (null) — помогают другой сервер или аварийный режим.
-export function tunnelFallback(s) {
-  if (!s?.installed || !protocolInfo(s.protocol).legacy) return null;
-  return { action: 'switch', targets: ['awg'] };
+  if (s.paused) return 'paused';
+  if (s.tunnel_health !== 'up') return 'down';
+  return s.dns_up === false || s.doh_up === false ? 'dns' : 'up';
 }
 
 // switchTargets(s) → протоколы, на которые можно переключиться: только уход с legacy на AWG.

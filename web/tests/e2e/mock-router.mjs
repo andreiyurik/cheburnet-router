@@ -13,7 +13,8 @@ import { join, extname, resolve } from 'node:path';
 // E2E_PORT — обход: в WSL mirrored-режиме Windows/Hyper-V иногда резервирует диапазон с 4317.
 const PORT = Number(process.env.E2E_PORT ?? 4317);
 const WEB_ROOT = resolve(import.meta.dirname, '../../../package/cheburnet/files/web');
-const TOKEN = 'TESTTOKEN';
+const FIRST_TOKEN = 'TESTTOKEN';
+let token = FIRST_TOKEN;
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 
@@ -44,6 +45,7 @@ const ADMIN_PASS = 'panel-pass-1';
 const GOOD_SESSION = 'cafecafecafecafecafecafecafecafe';
 // Журнал вызовов методов — сценарии ассертят, что панель зовёт ПРАВИЛЬНЫЙ метод.
 let calls = [];
+let restarted = [];
 // Аргументы последнего install — сценарий проверяет, что accept_risk реально доехал до движка
 // (без него preflight в run.uc откажет второй раз, и «красная кнопка» была бы обманом).
 let lastInstall = null;
@@ -62,12 +64,18 @@ const freshProfiles = () => ({ profiles: [{ id: 'p1', name: 'Германия' }
   active: 'p1', auto: false, next: 3, last_switch: null });
 let prof = freshProfiles();
 let failoverFails = false; // отказ set_failover — галочка обязана вернуться
+const freshLive = () => ({
+  mode: 'home', paused: false, dnsUp: true, dohUp: true, imported: 0, provider: 'adguard',
+  repairs: true, fail: {}, offline: false, sessionDead: false, wireless: true, bgPolls: 2,
+});
+let live = freshLive();
 const profView = () => ({
   profiles: prof.profiles.map((p) => ({ ...p, active: protocol === 'awg' && p.id === prof.active })),
   active: prof.active, auto: prof.auto, max: 16, last_switch: prof.last_switch,
 });
 
 const ADMIN_METHODS = new Set([
+  'pause_protection', 'resume_protection',
   'set_mode', 'update_list', 'service_restart', 'set_dns_provider',
   'replace_awg_conf', 'switch_to_awg', 'factory_reset',
   // Диагностика — read, но admin: даже вычищенная, она раскрывает топологию и логи.
@@ -88,29 +96,32 @@ const PROVIDERS = [
 
 function ubusReply(method, args, session) {
   calls.push(method);
+  if (live.fail[method]) return [0, { error: live.fail[method] }];
   // ACL как у настоящего rpcd: admin-методы без сессии → статус 6 (PERMISSION_DENIED).
-  if (adminLocked && ADMIN_METHODS.has(method) && session !== GOOD_SESSION)
+  if (adminLocked && ADMIN_METHODS.has(method) && (live.sessionDead || session !== GOOD_SESSION))
     return [6, null];
   switch (method) {
     case 'status':
       return [0, {
         installed,
         installing,
-        wireless_present: true,
+        wireless_present: live.wireless,
+        paused: live.paused,
         dns_providers: PROVIDERS,
-        dns_provider: 'adguard',
-        dns_provider_desc: PROVIDERS[0],
+        dns_provider: live.provider,
+        dns_provider_desc: PROVIDERS.find((p) => p.id === live.provider),
         protocol,
         forced,
         ...((installed || vpnDown) && {
           installed: true,
-          mode: 'home', direct_domains: userDomains.length, direct_list_loaded: true, imported_domains: 0,
+          mode: live.mode, direct_domains: live.mode === 'travel' ? 0 : userDomains.length + live.imported,
+          direct_list_loaded: live.imported > 0, imported_domains: live.imported,
           // Здоровье туннеля движок отдаёт ОДНИМ полем для любого протокола (у legacy Full-тира
           // рукопожатия нет — панель не должна судить о нём по AWG).
           tunnel_health: vpnDown ? 'down' : 'up',
           // У legacy Full-тира рукопожатия НЕТ — поле обязано быть null, как на живом роутере.
           awg_handshake_age: protocol === 'awg' ? (vpnDown ? null : 12) : null,
-          dns_up: true, doh_up: true, ssid: 'TestWifi',
+          dns_up: live.dnsUp, doh_up: live.dohUp, ssid: 'TestWifi',
         }),
       }];
     // Фоновые операции панели: старт → done за 2 поллинга, исход по bgResult.
@@ -137,7 +148,7 @@ function ubusReply(method, args, session) {
       return [0, { status: 'started', pid: 222 }];
     // Свежий токен после сброса: движок выпускает его в reset.uc, панель ведёт им в мастер.
     case 'install_token':
-      return [0, { status: 'ok', token: TOKEN }];
+      return [0, { status: 'ok', token: (token ??= 'NEWTOKEN') }];
     // Свой список сайтов напрямую. Движок отбраковывает строки, не похожие на домен, и возвращает
     // их отдельно — панель обязана назвать пропущенное, а не молча сохранить остаток.
     case 'get_domains':
@@ -146,8 +157,39 @@ function ubusReply(method, args, session) {
       const given = args.domains ?? [];
       const rejected = given.filter((d) => !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9-]+)*$/i.test(d));
       userDomains = given.filter((d) => !rejected.includes(d));
-      return [0, { user_domains: userDomains.length, direct_domains: userDomains.length, rejected }];
+      return [0, { user_domains: given.length, direct_domains: userDomains.length + live.imported, rejected }];
     }
+    case 'set_mode':
+      live.mode = args.mode;
+      return [0, { status: 'ok', mode: args.mode }];
+    case 'pause_protection':
+      live.paused = true;
+      return [0, { status: 'ok', paused: true }];
+    case 'resume_protection':
+      live.paused = false;
+      return [0, { status: 'ok', paused: false }];
+    case 'set_dns_provider':
+      live.provider = args.provider;
+      return [0, { status: 'ok' }];
+    case 'update_list':
+      live.imported = 7;
+      return [0, { status: 'ok', direct_domains: userDomains.length + 7 }];
+    case 'service_restart':
+      restarted.push(args.service);
+      if (live.repairs) {
+        if (args.service === 'vpn') vpnDown = false;
+        if (args.service === 'dns') live.dnsUp = true;
+        if (args.service === 'doh') live.dohUp = true;
+      }
+      return [0, { status: 'restarted', service: args.service }];
+    case 'rename_profile':
+      prof.profiles.find((p) => p.id === args.id).name = args.name;
+      return [0, profView()];
+    case 'update_profile_conf':
+      if (args.id !== prof.active) return [0, profView()];
+      bg = { polls: 0, method, args };
+      lastBg = { method, args };
+      return [0, { status: 'started', pid: 334 }];
     case 'list_profiles':
       return [0, profView()];
     case 'add_profile':
@@ -201,7 +243,7 @@ function ubusReply(method, args, session) {
         ],
       }];
     case 'install':
-      if (args.token !== TOKEN) return [0, { error: 'неверный install-токен' }];
+      if (args.token !== token) return [0, { error: 'неверный install-токен' }];
       installPolls = 0;
       installing = true;
       lastInstall = args;
@@ -212,7 +254,7 @@ function ubusReply(method, args, session) {
       // Канал общий с фоновыми операциями панели — они в приоритете, если запущены.
       if (bg) {
         bg.polls += 1;
-        if (bg.polls < 2) return [0, { done: false, step: bg.method, log: `${bg.method}…` }];
+        if (bg.polls < live.bgPolls) return [0, { done: false, step: bg.method, log: `${bg.method}…` }];
         const op = bg; bg = null;
         if (bgResult === 'ok') {
           // Сброс возвращает роутер в ненастроенное состояние — как на живой системе.
@@ -237,17 +279,19 @@ function ubusReply(method, args, session) {
         return [0, { done: true, result: 'fail', reason: 'health', step: 'health-check',
                      log: 'install: откат — health-check не пройден\ninstall: откат выполнен' }];
       installed = true;
+      token = null;
       return [0, { done: true, result: 'ok', step: 'готово', log: 'установка завершена' }];
     default:
       return [0, {}];
   }
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   // Сброс состояния между тестами (spec зовёт в beforeEach) — иначе installed=true
   // от первого прохода утекает во второй и мастер открывает сразу панель.
   if (req.method === 'POST' && req.url === '/__reset') {
     installed = false;
+    token = FIRST_TOKEN;
     installPolls = 0;
     installing = false;
     failHealth = false;
@@ -258,6 +302,8 @@ createServer(async (req, res) => {
     bg = null;
     adminLocked = false;
     calls = [];
+    restarted = [];
+    live = freshLive();
     lastInstall = null;
     lastBg = null;
     hw = 'ok';
@@ -273,6 +319,10 @@ createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     const st = JSON.parse(body);
+    for (const k of Object.keys(live)) if (k in st) live[k] = st[k];
+    if ('domains' in st) userDomains = st.domains;
+    if ('vpnDown' in st) vpnDown = st.vpnDown;
+    if ('profiles' in st) prof = { ...prof, ...st.profiles };
     if ('installed' in st) installed = st.installed;
     if ('protocol' in st) protocol = st.protocol;
     if ('bgResult' in st) bgResult = st.bgResult;
@@ -311,6 +361,15 @@ createServer(async (req, res) => {
     res.end('ok');
     return;
   }
+  if (req.method === 'GET' && req.url === '/__state') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ...live, domains: userDomains, restarted, vpnDown, protocol, profiles: prof }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/ubus' && live.offline) {
+    req.socket.destroy();
+    return;
+  }
   if (req.method === 'POST' && req.url === '/ubus') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -343,4 +402,5 @@ createServer(async (req, res) => {
     res.statusCode = 404;
     res.end('not found');
   }
-}).listen(PORT, () => console.log(`mock-router на http://127.0.0.1:${PORT}/cheburnet/`));
+});
+server.listen(PORT, () => console.log(`mock-router на http://127.0.0.1:${server.address().port}/cheburnet/`));

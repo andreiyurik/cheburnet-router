@@ -26,7 +26,7 @@ try {
     await ssid.fill('CheburTest');
     await page.getByLabel('Пароль Wi-Fi').fill('wifi-test-1234');
   }
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
   await page.waitForTimeout(800);
   // Мы на Confirm. НИЧЕГО не жмём дальше — установка не стартует, интернет цел.
   await page.screenshot({ path: `${SHOT}/09-confirm-new-warning.png`, fullPage: true });

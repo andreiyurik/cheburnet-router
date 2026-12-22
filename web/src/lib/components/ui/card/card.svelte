@@ -14,7 +14,7 @@
 <section
   bind:this={ref}
   data-slot="card"
-  class={cn('flex flex-col rounded-xl border border-border bg-card text-card-foreground shadow-card', CARD_VARIANTS[variant], className)}
+  class={cn('flex flex-col rounded-xl bg-card text-card-foreground shadow-card', CARD_VARIANTS[variant], className)}
   {...restProps}
 >
   {@render children?.()}

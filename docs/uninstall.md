@@ -14,8 +14,7 @@
 
 ## 1. Снять конфигурацию
 
-В панели `http://192.168.1.1/cheburnet/` → **«Опасная зона»** → **«Сбросить настройку
-cheburnet»**. То же самое по SSH:
+В панели `http://192.168.1.1/cheburnet/` → **«Настройки»** → **«Сбросить cheburnet»**. То же самое по SSH:
 
 ```sh
 ucode -R /usr/share/cheburnet/engine/install/reset.uc

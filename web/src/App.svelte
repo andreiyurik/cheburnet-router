@@ -17,7 +17,7 @@
 
   // Токен из ссылки (?token=…), которую печатает bootstrap: мастер подставляет его сам,
   // чтобы пользователь не копировал код руками (ручной ввод остаётся запасным путём).
-  const urlToken = new URLSearchParams(location.search).get('token') ?? '';
+  let urlToken = $state(new URLSearchParams(location.search).get('token') ?? '');
 
   // Шаги мастера для индикатора «Шаг N из M» (панель и спецэкраны — вне нумерации).
   const WIZARD = [
@@ -89,6 +89,14 @@
 
   boot();
 
+  function onReinstall(token) {
+    if (token) urlToken = token;
+    installArgs = null;
+    resumeInstall = false;
+    history.replaceState(null, '', location.pathname);
+    step = 'preflight';
+  }
+
   function toConfirm(args) {
     installArgs = args;
     step = 'confirm';
@@ -96,13 +104,11 @@
 </script>
 
 <main class="mx-auto max-w-xl px-4 pt-6 pb-12">
-  <header class="mb-5 flex items-center gap-4">
-    <img src={logo} alt="" class="shrink-0" width="56" height="56" />
+  <header class="mb-4 flex items-center gap-3">
+    <img src={logo} alt="" class="shrink-0" width={step === 'status' ? 40 : 56} height={step === 'status' ? 40 : 56} />
     <div>
-      <h1 class="font-display text-3xl tracking-wide">cheburnet</h1>
-      <!-- Панель — не мастер: на настроенном роутере подпись «мастер настройки» обещает шаги,
-           которых там нет (и именно этот экран уходит в README скриншотом). -->
-      <p class="text-muted-foreground">{step === 'status' ? 'панель управления роутером' : 'мастер настройки роутера'}</p>
+      <h1 class="font-display {step === 'status' ? 'text-2xl' : 'text-3xl'}">cheburnet</h1>
+      {#if step !== 'status'}<p class="text-muted-foreground">мастер настройки роутера</p>{/if}
     </div>
     <ThemeToggle />
   </header>
@@ -125,11 +131,10 @@
   {:else if step === 'installing'}
     <Installing args={installArgs} resume={resumeInstall} onDone={() => (step = 'status')} onRetry={() => { step = resumeInstall ? 'preflight' : 'setup'; resumeInstall = false; }} />
   {:else if step === 'status'}
-    <Status onReinstall={() => (step = 'preflight')} />
+    <Status {onReinstall} />
   {/if}
 
-  <!-- Компактно: развёрнутые формулировки живут на экране успеха (благодарность) и в блоке
-       «Если что-то не работает» панели — футер лишь держит ссылки на виду на каждом экране. -->
+  {#if step !== 'status'}
   <footer class="mt-6 flex flex-col gap-1.5 text-center text-muted-foreground">
     <span>Образовательный split-tunnel роутер на OpenWrt</span>
     <span class="text-sm">
@@ -138,4 +143,5 @@
       <a href={SUPPORT.telegramUrl} target="_blank" rel="noreferrer">{SUPPORT.telegram}</a>
     </span>
   </footer>
+  {/if}
 </main>

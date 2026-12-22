@@ -1,6 +1,6 @@
 // shot-installing.spec.js — снимок экрана «Установка» с предупреждением об обрыве связи
 // (против мока — реальный интернет не рвётся). Артефакт для слайдов + защита от регресса текста.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 const AWG_CONF = `[Interface]
 PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
@@ -19,8 +19,8 @@ test('снимок: экран установки показывает пред�
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+  await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
-  await page.getByRole('button', { name: 'Установить' }).click(); // confirm
 
   // Ждём шаг health-check (усиленный текст) и снимаем.
   await expect(page.getByText('Не выключайте роутер и не закрывайте страницу', { exact: false })).toBeVisible({ timeout: 10_000 });

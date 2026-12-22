@@ -79,32 +79,26 @@ try {
     // Кадр кончается на разделе пароля: видны проверенный конфиг, загрузка файлом и структура формы.
     await shot(page, `${OUT}/web-installer${suffix}.png`, page.getByLabel('Повторите пароль'), 28);
 
-    await page.getByRole('button', { name: 'Установить' }).click();
+    await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
     await page.getByText('Шаг 3 из 4').waitFor();
-    await page.getByRole('button', { name: 'Установить' }).click();
+    await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
     await page.getByText('Готово! Роутер настроен').waitFor({ timeout: 15_000 });
     await sleep(2800); // конфетти и «выпрыгивание» маскота успевают закончиться
     await shot(page, `${OUT}/web-success${suffix}.png`, page.getByRole('button', { name: 'Открыть панель управления' }), 14);
     await page.getByRole('button', { name: 'Открыть панель управления' }).click();
     await page.getByRole('heading', { name: 'Состояние' }).waitFor({ timeout: 10_000 });
 
-    // Вход + свой список: витрина показывает рабочую панель, а не приглашение войти.
-    await page.getByRole('button', { name: 'Войти' }).click();
+    await page.request.post(`${BASE}/__set`, { data: { domains: ['example.com', 'example.org', 'example.net'] } });
+    await page.goto(`${BASE}/cheburnet/#settings`);
+    await page.locator('[data-slot=login-gate]').getByRole('button', { name: 'Войти' }).click();
     await page.getByRole('dialog').getByLabel('Пароль').fill(ADMIN_PASS);
     await page.getByRole('dialog').getByRole('button', { name: 'Войти' }).click();
-    const list = page.getByLabel('Сайты напрямую — ваш список');
-    await list.waitFor();
-    await list.fill('example.com\nexample.org\nexample.net');
-    await page.getByRole('button', { name: 'Сохранить список' }).click();
-    await page.getByText('Сохранено:', { exact: false }).waitFor({ timeout: 10_000 });
-    // Перезагрузка убирает строку-результат: витрина показывает спокойное состояние.
-    // Сессия живёт в sessionStorage и переживает reload.
-    await page.reload();
-    await page.getByRole('heading', { name: 'Состояние' }).waitFor({ timeout: 10_000 });
-    await sleep(500);
-
-    // Кадр панели кончается на карточке «Настройки»: статус, управление и разделы — без подвала.
-    await shot(page, `${OUT}/web-mgmt${suffix}.png`, page.locator('[data-slot=card]', { has: page.locator('#tunnel-group') }), 24);
+    await page.getByRole('button', { name: 'Выйти' }).waitFor();
+    await page.goto(`${BASE}/cheburnet/#home`);
+    await page.getByRole('link', { name: /^Сервер.*Германия/ }).waitFor();
+    await sleep(3800);
+    await page.addStyleTag({ content: 'nav{display:none!important}' });
+    await shot(page, `${OUT}/web-mgmt${suffix}.png`, page.getByRole('link', { name: /^Фильтр/ }), 24);
     await page.close();
   }
   console.log(`✓ скриншоты в ${OUT}`);

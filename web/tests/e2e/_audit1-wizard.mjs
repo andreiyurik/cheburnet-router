@@ -35,25 +35,25 @@ await page.getByRole('button', { name: 'Продолжить' }).click();
 await shot(page, 'setup-default-no-token');
 
 // Пытаемся отправить пустую форму сразу — что видит человек, который просто жмёт кнопку?
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-empty-submit-error');
 console.log('Ошибка при пустой форме:', await page.locator('.warn').last().textContent().catch(() => '(нет .warn)'));
 
 // Заполняем по одному полю, проверяя порядок ошибок (какая ошибка первая — понятна ли она?)
 await page.getByLabel('VPN-конфиг').fill('это не конфиг а просто текст');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-bad-conf-error');
 console.log('Ошибка невалидного конфига:', await page.locator('.warn').last().textContent());
 
 await page.getByLabel('VPN-конфиг').fill(AWG_CONF);
 await page.getByLabel('Пароль администратора (root)').fill('123');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-short-pass-error');
 console.log('Ошибка короткого пароля:', await page.locator('.warn').last().textContent());
 
 await page.getByLabel('Пароль администратора (root)').fill('correct-horse-1');
 await page.getByLabel('Повторите пароль').fill('correct-horse-2');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-mismatch-pass-error');
 console.log('Ошибка несовпадения паролей:', await page.locator('.warn').last().textContent());
 
@@ -61,19 +61,19 @@ console.log('Ошибка несовпадения паролей:', await page.
 await page.getByLabel('Пароль администратора (root)').fill('correct-horse-1');
 await page.getByLabel('Повторите пароль').fill('correct-horse-1');
 await page.getByLabel('Имя сети (SSID)').fill('MyHome');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-wifi-key-missing-error');
 console.log('Ошибка Wi-Fi без пароля:', await page.locator('.warn').last().textContent());
 
 // Заполняем Wi-Fi пароль слишком короткий
 await page.getByLabel('Пароль Wi-Fi').fill('1234');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-wifi-key-short-error');
 console.log('Ошибка короткого Wi-Fi пароля:', await page.locator('.warn').last().textContent());
 
 // Валидный Wi-Fi пароль, но токен отсутствует (нет ссылки token)
 await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'setup-no-token-error');
 console.log('Ошибка без токена:', await page.locator('.warn').last().textContent());
 
@@ -82,7 +82,7 @@ await page.getByLabel('Код установки').fill('TESTTOKEN');
 await page.getByLabel('Сайты напрямую').fill(Array.from({ length: 500 }, (_, i) => `site${i}.example.com`).join('\n'));
 await page.getByLabel('Имя сети (SSID)').fill('<script>alert(1)</script>🎉'.slice(0, 32));
 await shot(page, 'setup-extreme-input-filled');
-await page.getByRole('button', { name: 'Установить' }).click();
+await page.getByRole('button', { name: /^(Далее|Установить)$/ }).click();
 await shot(page, 'confirm-after-extreme-input');
 console.log('URL после сабмита:', page.url());
 console.log('Заголовок текущего экрана:', await page.locator('h2').first().textContent().catch(() => '(нет h2)'));

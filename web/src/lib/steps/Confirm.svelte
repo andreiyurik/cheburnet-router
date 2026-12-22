@@ -2,6 +2,7 @@
   // args — собранные Setup'ом аргументы install (секреты не показываем — только факт наличия).
   // onBack — вернуться поправить; onConfirm — запустить установку. dnsProviders — каталог для метки.
   // Разбор конфигов и метки — чистые tunnelSummary/dnsLabel (logic.js, под vitest).
+  import { displayDomain } from '../domains.js';
   import { tunnelSummary, dnsLabel } from '../logic.js';
   import * as Card from '$lib/components/ui/card/index.js';
   import * as Alert from '$lib/components/ui/alert/index.js';
@@ -24,7 +25,7 @@
       <StatusRow label="Пароль роутера" value="задан" />
       <StatusRow label="Wi-Fi" value={args.ssid ? `${args.ssid} (пароль задан)` : 'не настраивается'} />
       <StatusRow label="Фильтрация (DNS)" value={dnsLabel(args.dns_provider, dnsProviders)} />
-      <StatusRow label="Сайты напрямую" value={args.domains.length} />
+      <StatusRow label="Сайты напрямую" value={args.domains.length ? args.domains.slice(0, 5).map(displayDomain).join(', ') + (args.domains.length > 5 ? ` и ещё ${args.domains.length - 5}` : '') : 'нет — всё через VPN'} />
     </StatusList>
 
     {#if args.accept_risk}

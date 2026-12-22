@@ -1,20 +1,23 @@
 <script module>
   // Варианты — обычный объект вместо tv(): читается без знания DSL и не тянет 21 КБ обвязки.
   export const BUTTON_VARIANTS = {
-    default: 'bg-primary text-primary-foreground font-semibold hover:bg-primary/90',
-    outline: 'border border-border bg-card text-foreground hover:border-primary hover:bg-accent',
+    default: 'bg-primary text-primary-foreground font-semibold shadow-card hover:bg-primary/90 active:shadow-press',
+    outline: 'bg-muted text-foreground font-medium shadow-card hover:bg-accent active:shadow-press',
+    card: 'bg-card text-foreground font-medium shadow-card hover:bg-accent active:shadow-press',
+    hero: 'bg-white text-black font-semibold shadow-card active:shadow-press',
     secondary: 'bg-secondary text-secondary-foreground hover:bg-accent',
-    ghost: 'text-foreground hover:bg-accent',
+    ghost: 'text-foreground hover:bg-accent disabled:bg-transparent disabled:opacity-50',
+    danger: 'text-destructive font-medium hover:bg-accent disabled:bg-transparent',
     destructive: 'bg-destructive text-destructive-foreground font-semibold hover:bg-destructive/90',
     'destructive-outline': 'border border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground',
     link: 'text-primary underline underline-offset-3 hover:no-underline disabled:bg-transparent',
   };
   export const BUTTON_SIZES = {
-    default: 'h-10 px-4 text-sm',
-    sm: 'h-8 px-3 text-xs',
+    default: 'min-h-11 px-4 py-2 text-base',
+    sm: 'min-h-10 px-3 text-sm',
     // lg — для главного действия экрана: на телефоне палец попадает без прицеливания.
-    lg: 'h-12 px-6 text-base',
-    icon: 'size-10',
+    lg: 'min-h-13 px-6 text-base',
+    icon: 'size-11',
     // link-вариант живёт внутри абзаца: своей высоты и отступов у него быть не должно.
     inline: 'h-auto p-0 text-[inherit]',
   };
@@ -39,7 +42,7 @@
   // на светлой теме читалась как обычная кнопка, и человек жал по ней впустую.
   // Утилиты с псевдоклассом (`disabled:`) специфичнее простых — заливка варианта перебивается
   // надёжно, без tailwind-merge.
-  const base = 'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md '
+  const base = 'inline-flex shrink-0 items-center justify-center gap-2 text-center rounded-md '
     + 'transition-colors outline-none select-none '
     + 'disabled:pointer-events-none disabled:border-border disabled:bg-muted '
     + 'disabled:font-normal disabled:text-muted-foreground '

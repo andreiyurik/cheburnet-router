@@ -6,7 +6,7 @@
   let { checked = $bindable(false), class: className, ...restProps } = $props();
 </script>
 
-<span class={cn('relative inline-flex size-5 shrink-0', className)}>
+<span class={cn('relative inline-flex size-7 shrink-0', className)}>
   <input
     type="checkbox"
     bind:checked
@@ -16,9 +16,9 @@
   />
   <span
     aria-hidden="true"
-    class="pointer-events-none flex size-5 items-center justify-center rounded-sm border border-input bg-background text-primary-foreground transition-colors peer-checked:border-primary peer-checked:bg-primary peer-checked:[&>svg]:opacity-100 peer-disabled:opacity-50"
+    class="pointer-events-none flex size-7 items-center justify-center rounded-lg border-2 border-input bg-background text-primary-foreground transition-colors peer-checked:border-primary peer-checked:bg-primary peer-checked:[&>svg]:opacity-100 peer-disabled:opacity-50"
   >
-    <svg class="size-3.5 opacity-0 transition-opacity" viewBox="0 0 24 24" fill="none"
+    <svg class="size-4.5 opacity-0 transition-opacity" viewBox="0 0 24 24" fill="none"
          stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
       <path d="M20 6 9 17l-5-5" />
     </svg>

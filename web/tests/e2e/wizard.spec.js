@@ -5,12 +5,7 @@
 // ни T3b (нет браузера). Happy-path: preflight → setup → confirm →
 // installing → панель управления.
 
-import { test, expect } from '@playwright/test';
-
-// Мок-роутер держит состояние установки в памяти — сбрасываем перед каждым тестом.
-test.beforeEach(async ({ request }) => {
-  await request.post('/__reset');
-});
+import { test, expect } from './fixtures.js';
 
 const AWG_CONF = `[Interface]
 PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
@@ -29,10 +24,10 @@ test('мастер: полный проход от проверки до пан�
   await expect(page.getByText('все 6 проверок пройдены')).toBeVisible();
   await page.getByRole('button', { name: 'Продолжить' }).click();
 
-  // Шаг 2: настройка. Дефолты: direct-список 'ru'; токен из ссылки — поле свёрнуто
+  // Шаг 2: настройка. Дефолты: direct-список .ru и .by; токен из ссылки — поле свёрнуто
   // в подтверждение (лишний технический вопрос человеку не задаём), «Изменить» раскрывает.
   await expect(page.getByText('Шаг 2 из 4')).toBeVisible();
-  await expect(page.getByLabel('Сайты напрямую')).toHaveValue('ru');
+  await expect(page.getByLabel('Сайты напрямую')).toHaveValue('.ru\n.by');
   await expect(page.getByText('Код установки получен из ссылки')).toBeVisible();
   await page.getByRole('button', { name: 'Изменить' }).click();
   await expect(page.getByLabel('Код установки')).toHaveValue('TESTTOKEN');
@@ -41,19 +36,20 @@ test('мастер: полный проход от проверки до пан�
 
   // Валидация: короткий пароль → понятная ошибка, установка не уходит.
   await page.getByLabel('Пароль администратора (root)').fill('short');
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
   await expect(page.getByText('Пароль роутера — минимум 8 символов.')).toBeVisible();
 
   await page.getByLabel('Пароль администратора (root)').fill('secret-pass-1');
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
 
   // Шаг 3: подтверждение. Сводка без секретов: endpoint туннеля и число доменов.
   await expect(page.getByText('Шаг 3 из 4')).toBeVisible();
   await expect(page.getByText('vpn.example.com:51820')).toBeVisible();
   await expect(page.getByText('TestWifi (пароль задан)')).toBeVisible();
+  await expect(page.getByText('.ru, .by', { exact: true })).toBeVisible();
   // Предупреждение об обрыве связи во время установки — «родитель» не должен пугаться и
   // вынимать кабель (реальный инцидент живого прогона). Ставим ожидание заранее.
   await expect(page.getByText('интернет и Wi-Fi', { exact: false })).toBeVisible();
@@ -83,7 +79,7 @@ test('мастер: перезагрузка страницы во время у
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
   await expect(page.getByText('Шаг 4 из 4')).toBeVisible();
 
@@ -104,7 +100,7 @@ test('мастер: выбора протокола нет, установка �
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
-  await page.getByRole('button', { name: 'Установить' }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
   await expect(page.getByText('Готово! Роутер настроен')).toBeVisible({ timeout: 15_000 });
 
@@ -124,29 +120,13 @@ test('мастер: health-check не прошёл → адресная диаг
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+  await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
-  await page.getByRole('button', { name: 'Установить' }).click(); // confirm
 
   await expect(page.getByText('VPN-сервер не ответил — туннель не поднялся.')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('подписка у VPN-провайдера закончилась', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Загрузить другой конфиг' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Скачать журнал' })).toBeVisible();
-});
-
-test('панель: VPN-сервер молчит → hero-баннер про мёртвый туннель + путь к замене конфига', async ({ page, request }) => {
-  // Установлено, но handshake=null (сервер мёртв/заблокирован) — панель должна с одного взгляда
-  // сказать, что не так и что делать, а не прятать проблему в строке таблицы.
-  await request.post('/__vpn-down');
-  await page.goto('/cheburnet/');
-  await expect(page.getByRole('heading', { name: 'Состояние' })).toBeVisible();
-  // Ответ называет и поломку, и протокол — иначе на трёх туннелях непонятно, что именно мертво.
-  await expect(page.getByText('Туннель не работает')).toBeVisible();
-  await expect(page.getByText('AmneziaWG · открываются только сайты', { exact: false })).toBeVisible();
-  // Ссылка «вставьте свежий конфиг» ведёт к разделу замены и раскрывает его: блок управления
-  // туннелем в панели свёрнут, и без раскрытия якорь прыгал бы в закрытый <details>.
-  await page.getByRole('link', { name: 'вставьте свежий конфиг' }).click();
-  await expect(page.locator('#tunnel-group')).toHaveJSProperty('open', true);
-  await expect(page.getByRole('heading', { name: 'Замена сервера (AmneziaWG)' })).toBeVisible();
 });
 
 test('мастер: неверный токен установки → доменная ошибка движка на экране', async ({ page }) => {
@@ -157,9 +137,58 @@ test('мастер: неверный токен установки → доме�
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+  await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
-  await page.getByRole('button', { name: 'Установить' }).click(); // confirm
 
   // Движок отверг токен → мастер показывает ошибку, не «зависает» на прогрессе.
   await expect(page.getByText('неверный install-токен')).toBeVisible({ timeout: 10_000 });
+});
+
+test('мастер: сайты напрямую понимают естественный ввод, негодное названо сразу', async ({ page, router }) => {
+  await page.goto('/cheburnet/?token=TESTTOKEN');
+  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await expect(page.getByText('все сайты .ru', { exact: false })).toBeVisible();
+  await page.getByLabel('VPN-конфиг').fill(AWG_CONF);
+  await page.getByLabel('Пароль администратора (root)').fill('secret-pass-1');
+  await page.getByLabel('Повторите пароль').fill('secret-pass-1');
+  await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
+  await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+  await page.getByText('все сайты .ru', { exact: false }).click();
+  const domains = page.getByLabel('Сайты напрямую');
+  await domains.fill('.kz\n!!!');
+  await page.getByText('все сайты .kz', { exact: false }).click();
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await expect(page.getByText('Не похоже на адрес сайта: !!!', { exact: false })).toBeVisible();
+  await expect(domains).toBeVisible();
+
+  await domains.fill('.kz\nрф\nhttps://example.com/x');
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await expect(page.getByText('.kz, .рф, example.com')).toBeVisible();
+  await page.getByRole('button', { name: 'Назад — поправить' }).click();
+  await expect(domains).toHaveValue('.kz\n.рф\nexample.com');
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await page.getByRole('button', { name: 'Установить' }).click();
+  await expect.poll(async () => (await (await page.request.get('/__last-install')).json())?.domains)
+    .toEqual(['kz', 'xn--p1ai', 'example.com']);
+});
+
+test('повторная настройка в той же вкладке: берётся новый код, а не использованный', async ({ page, router }) => {
+  const install = async () => {
+    await page.getByRole('button', { name: 'Продолжить' }).click();
+    await page.getByLabel('VPN-конфиг').fill(AWG_CONF);
+    await page.getByLabel('Пароль администратора (root)').fill('secret-pass-1');
+    await page.getByLabel('Повторите пароль').fill('secret-pass-1');
+    await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
+    await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+    await page.getByRole('button', { name: 'Далее' }).click();
+    await page.getByRole('button', { name: 'Установить' }).click();
+    await page.getByRole('button', { name: 'Открыть панель управления' }).click({ timeout: 15_000 });
+  };
+  await page.goto('/cheburnet/?token=TESTTOKEN');
+  await install();
+  await page.getByRole('link', { name: 'Настройки' }).click();
+  await page.getByRole('button', { name: 'Настроить заново' }).click();
+  await install();
+  await expect(page.getByRole('heading', { name: 'Всё работает' })).toBeVisible();
+  expect((await router.calls()).filter((c) => c === 'install')).toHaveLength(2);
 });

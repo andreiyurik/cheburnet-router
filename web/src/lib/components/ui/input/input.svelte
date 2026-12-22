@@ -9,7 +9,7 @@
   // правит «опечатки». Для регистрозависимого кода установки это молчаливый отказ на последнем
   // шаге мастера. Поля здесь технические (код, SSID, слово RESET) — автоправки выключаем всем;
   // перебить можно пропом, он идёт ниже в spread.
-  const base = 'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 '
+  const base = 'flex h-12 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 '
     + 'text-base transition-colors outline-none placeholder:text-muted-foreground '
     + 'hover:border-muted-foreground focus-visible:border-ring '
     + 'aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50 md:text-sm';
