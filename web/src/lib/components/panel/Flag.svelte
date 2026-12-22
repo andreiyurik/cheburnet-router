@@ -8,7 +8,7 @@
 {#if !flag}
   <Sticker kind="world" />
 {:else}
-  <svg data-slot="flag" viewBox="0 0 60 40" class="h-9 w-13 shrink-0 -rotate-3 rounded-md" aria-hidden="true">
+  <svg data-slot="flag" viewBox="0 0 60 40" class="h-9 w-13 min-w-0 -rotate-3 rounded-md" aria-hidden="true">
     {#if flag.bands}
       {#each flag.bands as color, i}
         {@const n = flag.bands.length}

@@ -7,7 +7,7 @@
   <path d="M21 {y + 4.5}q3 3.6 6 0" />
 {/snippet}
 
-<svg viewBox="0 0 48 48" class="size-13 shrink-0" fill="none" stroke="#3b2219" stroke-width="2.4"
+<svg viewBox="0 0 48 48" class="size-13 min-w-0" fill="none" stroke="#3b2219" stroke-width="2.4"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   {#if kind === 'car'}
     <path fill="#4aa3df" d="M3 34v-9q0-3 5-4l6-1 7-10h14l7 11q4 1 4 5v8z" />

@@ -34,6 +34,18 @@ test('неизвестный адрес экрана открывает глав
 
 const LAYOUT_STATES = { 'работает': {}, 'VPN упал': { vpnDown: true }, 'без защиты': { paused: true, forced: ['ram'] } };
 const LONG = ['ru', 'xn--p1ai', 'very-long-name-of-the-site-without-any-spaces.example.com'];
+test('вёрстка 320px с широким системным шрифтом: ни один экран не шире телефона', async ({ page, panel }) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  await panel.open({ domains: LONG });
+  await page.addStyleTag({ content: '* { letter-spacing: 2px !important }' });
+  for (const [view, title] of Object.entries(VIEWS)) {
+    await page.evaluate((v) => { location.hash = v; }, view);
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeAttached();
+    await expect(page.getByText('Загружаю')).toHaveCount(0);
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), view || 'home').toBe(0);
+  }
+});
+
 for (const theme of ['light', 'dark']) {
   for (const width of [320, 390, 1100]) {
     for (const [name, state] of Object.entries(LAYOUT_STATES)) {
