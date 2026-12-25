@@ -17,6 +17,7 @@ const STEPS = [
 	// singbox — альтернативный туннель (Full-тир). Взаимоисключающий с vpn (см. PROTOCOLS).
 	// Гибрид: uci sing-box + network (чистый откат snapshot'ом) + config.json/сервис (dirty).
 	{ name: "singbox",  configs: [ "sing-box", "network" ],      rollback: "dirty", needs: "tunnel_conf" },
+	{ name: "xray",     configs: [ "network" ],                  rollback: "dirty", needs: "tunnel_conf" },
 	{ name: "dns",      configs: [ "dhcp" ],                     rollback: "clean", needs: "domains" },
 	{ name: "doh",      configs: [ "https-dns-proxy", "dhcp" ],  rollback: "clean", needs: "doh" },
 	// wifi — перед firewall: настройка радио независима от split-routing. Нет радио/ключа → no-op.
@@ -26,19 +27,21 @@ const STEPS = [
 	{ name: "firewall", configs: [ "firewall" ],                 rollback: "dirty", needs: "domains" },
 ];
 
-// Туннельные протоколы. Ставится только awg (ядро, дефолт). conf_key — ключ конфига в payload.
+// Туннельные протоколы: awg — в ядре, дефолт; vless — Xray, ставится по выбору ([[0011-vless-xray]]).
 // ИНВАРИАНТ: протоколы на sing-box делят ОДИН шаг и интерфейс — здоровье, сторож и сброс зависят
 // от шага, не от имени протокола.
 // legacy — заморожен (reality, hysteria2: [[0010-freeze-full-tier]]): установить/переключиться нельзя,
 // но уже работающий роутер живёт на шаге sing-box, пока владелец не уйдёт на AWG.
 const PROTOCOLS = {
 	awg:       { step: "vpn",     tunnel_if: "awg0",     conf_key: "awg_conf" },
+	vless:     { step: "xray",    tunnel_if: "xtun0",    conf_key: "vless_link" },
 	reality:   { step: "singbox", tunnel_if: "singtun0", legacy: true },
 	hysteria2: { step: "singbox", tunnel_if: "singtun0", legacy: true },
 };
 const DEFAULT_PROTOCOL = "awg";
-const TUNNEL_STEPS = [ "vpn", "singbox" ]; // взаимоисключающие шаги (ровно один активен)
+const TUNNEL_STEPS = [ "vpn", "singbox", "xray" ]; // взаимоисключающие шаги (ровно один активен)
 const SINGBOX_STEP = "singbox";
+const XRAY_STEP = "xray";
 
 // protocol_ids() → протоколы, которые можно УСТАНОВИТЬ (enum в ubus-реестре — граница доверия); legacy нет.
 function protocol_ids() {
@@ -66,6 +69,14 @@ function tunnel_info(protocol) {
 // протокол на sing-box автоматически подхватывается везде, где есть эта проверка.
 function uses_singbox(protocol) {
 	return tunnel_info(protocol).step == SINGBOX_STEP;
+}
+
+function uses_xray(protocol) {
+	return tunnel_info(protocol).step == XRAY_STEP;
+}
+
+function conf_protocol(text) {
+	return match(trim(text ?? ""), /^[a-z0-9]+:\/\//i) ? "vless" : "awg";
 }
 
 // tunnel_ifs() → интерфейсы ВСЕХ туннелей (awg0, singtun0). Единственный источник для тех, кто
@@ -181,9 +192,8 @@ function handshake_state(hs) {
 	return "waiting";
 }
 
-// Свежесть AWG-рукопожатия для панели: сервер отвечал не позже этого окна (сек). Живой AWG
-// пингует peer'а раз в ~2 мин; 300 с даёт запас на один пропуск, не объявляя туннель мёртвым.
-const HANDSHAKE_FRESH_S = 300;
+// ИНВАРИАНТ: чуть больше 180 с — после них ключи WireGuard недействительны и трафик не идёт.
+const HANDSHAKE_FRESH_S = 200;
 
 // tunnel_health(protocol, facts) → "up"|"down": один признак здоровья для панели на любой
 // протокол. ЧИСТАЯ. Шрам: раньше судили только по AWG-рукопожатию — рабочий Reality (нет awg0)
@@ -194,6 +204,8 @@ function tunnel_health(protocol, facts) {
 	let f = facts ?? {};
 	if (uses_singbox(protocol ?? default_protocol()))
 		return (f.sb_running === true && f.tun_up === true) ? "up" : "down";
+	if (uses_xray(protocol))
+		return (f.xray_running === true && f.tun_up === true && f.probe_ok !== false) ? "up" : "down";
 	let age = f.hs_age;
 	return (type(age) == "int" && age >= 0 && age < HANDSHAKE_FRESH_S) ? "up" : "down";
 }
@@ -217,6 +229,6 @@ function fresh_handshake(hs, started) {
 }
 
 
-export { protocol_ids, is_legacy, default_protocol, tunnel_info, tunnel_ifs, uses_singbox, tunnel_conf,
+export { protocol_ids, is_legacy, default_protocol, tunnel_info, tunnel_ifs, uses_singbox, uses_xray, conf_protocol, tunnel_conf,
          disabled_tunnels, enabled_steps, snapshot_scope, dirty_steps, decide_outcome,
          handshake_state, fresh_handshake, tunnel_health, HANDSHAKE_FRESH_S };

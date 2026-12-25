@@ -6,7 +6,7 @@ import { pick_wan_fallback } from "../../lib/route.uc";
 import { fresh_handshake,
          enabled_steps, snapshot_scope, dirty_steps,
          decide_outcome, protocol_ids, is_legacy, default_protocol, tunnel_info, tunnel_ifs,
-         uses_singbox, tunnel_conf,
+         uses_singbox, uses_xray, conf_protocol, tunnel_conf,
          disabled_tunnels, handshake_state, tunnel_health,
          HANDSHAKE_FRESH_S } from "../install.uc";
 
@@ -16,12 +16,12 @@ function names(steps) {
 	return out;
 }
 
-test("порядок шагов: vpn → singbox → dns → doh → wifi → firewall (firewall последним)", () => {
-	deep_eq(names(enabled_steps({})), [ "vpn", "singbox", "dns", "doh", "wifi", "firewall" ]);
+test("порядок шагов: vpn → singbox → xray → dns → doh → wifi → firewall (firewall последним)", () => {
+	deep_eq(names(enabled_steps({})), [ "vpn", "singbox", "xray", "dns", "doh", "wifi", "firewall" ]);
 });
 
 test("enabled_steps: disable убирает шаг, порядок сохраняется", () => {
-	let s = enabled_steps({ disable: [ "singbox", "doh" ] });
+	let s = enabled_steps({ disable: [ "singbox", "xray", "doh" ] });
 	deep_eq(names(s), [ "vpn", "dns", "wifi", "firewall" ]);
 });
 
@@ -49,7 +49,7 @@ test("snapshot_scope: reality-протокол (vpn off, singbox on) → sing-bo
 });
 
 test("dirty_steps: singbox + firewall (runtime config.json/nft/ip → safe-fail teardown)", () => {
-	deep_eq(dirty_steps(enabled_steps({})), [ "singbox", "firewall" ]);
+	deep_eq(dirty_steps(enabled_steps({})), [ "singbox", "xray", "firewall" ]);
 });
 
 // КРИТИЧНО для чистой смены протокола: перед шагами run.uc делает teardown НЕактивного туннеля
@@ -69,14 +69,14 @@ test("disabled_tunnels возвращает только туннель-шаги
 	for (let i = 0; i < length(protos); i++) {
 		let dt = disabled_tunnels(protos[i]);
 		for (let j = 0; j < length(dt); j++)
-			ok(index([ "vpn", "singbox" ], dt[j]) >= 0,
+			ok(index([ "vpn", "singbox", "xray" ], dt[j]) >= 0,
 				sprintf("%s: '%s' — туннель-шаг", protos[i], dt[j]));
 	}
 });
 
 // --- модель протокола (три оси покрытия, ADR 0004) ---
-test("protocol_ids / default_protocol: ставится только awg; reality и hysteria2 — legacy", () => {
-	deep_eq(protocol_ids(), [ "awg" ], "enum ubus: заморожённый Full-тир не поставить заново (ADR 0010)");
+test("protocol_ids / default_protocol: ставятся awg и vless; reality и hysteria2 — legacy", () => {
+	deep_eq(protocol_ids(), [ "awg", "vless" ], "enum ubus: заморожённый Full-тир не поставить заново (ADR 0010)");
 	eq(default_protocol(), "awg", "дефолт — лёгкий туннель в ядре, а не userspace");
 	ok(is_legacy("hysteria2") && is_legacy("reality") && !is_legacy("awg") && !is_legacy("bogus"));
 });
@@ -105,7 +105,7 @@ test("uses_singbox: Full-протоколы определяются по ШАГ
 });
 
 test("tunnel_ifs: интерфейсы всех туннелей без дублей (оба Full-протокола — один singtun0)", () => {
-	deep_eq(tunnel_ifs(), [ "awg0", "singtun0" ], "по нему lib/wan.uc ищет WAN «мимо туннелей»");
+	deep_eq(tunnel_ifs(), [ "awg0", "xtun0", "singtun0" ], "по нему lib/wan.uc ищет WAN «мимо туннелей»");
 });
 
 test("tunnel_conf: конфиг берётся по conf_key активного протокола", () => {
@@ -119,9 +119,9 @@ test("tunnel_conf: конфиг берётся по conf_key активного 
 });
 
 test("disabled_tunnels: отключает неактивный туннель-шаг (взаимоисключение)", () => {
-	deep_eq(disabled_tunnels("awg"), [ "singbox" ], "awg → singbox off");
-	deep_eq(disabled_tunnels("reality"), [ "vpn" ], "reality → vpn off");
-	deep_eq(disabled_tunnels("hysteria2"), [ "vpn" ], "hysteria2 → vpn off (шаг тот же, что у reality)");
+	deep_eq(disabled_tunnels("awg"), [ "singbox", "xray" ], "awg → остальные туннели off");
+	deep_eq(disabled_tunnels("reality"), [ "vpn", "xray" ], "reality → vpn off");
+	deep_eq(disabled_tunnels("hysteria2"), [ "vpn", "xray" ], "hysteria2 → vpn off (шаг тот же, что у reality)");
 });
 
 test("enabled_steps: awg-протокол (disable singbox) → туннель = vpn", () => {
@@ -306,19 +306,19 @@ test("fresh_handshake: принимает и урезанный вывод (од
 
 // --- pick_wan_fallback (WAN-детект, когда netifd не знает wan) ---
 test("pick_wan_fallback: default via gw dev eth0 → wan_if+wan_gw", () => {
-	deep_eq(pick_wan_fallback("default via 192.168.100.1 dev eth0 proto dhcp", [ "awg0", "singtun0" ]),
+	deep_eq(pick_wan_fallback("default via 192.168.100.1 dev eth0 proto dhcp", [ "awg0", "xtun0", "singtun0" ]),
 		{ wan_if: "eth0", wan_gw: "192.168.100.1" });
 });
 
 test("pick_wan_fallback: p2p-дефолт без via (PPPoE) → wan_gw null", () => {
-	deep_eq(pick_wan_fallback("default dev pppoe-wan proto static", [ "awg0", "singtun0" ]),
+	deep_eq(pick_wan_fallback("default dev pppoe-wan proto static", [ "awg0", "xtun0", "singtun0" ]),
 		{ wan_if: "pppoe-wan", wan_gw: null });
 });
 
 test("pick_wan_fallback: туннельные интерфейсы пропускаются (иначе kill-switch на сам туннель)", () => {
 	let routes = "default dev awg0 scope link\ndefault via 10.0.0.1 dev eth1 metric 10";
-	deep_eq(pick_wan_fallback(routes, [ "awg0", "singtun0" ]), { wan_if: "eth1", wan_gw: "10.0.0.1" });
-	eq(pick_wan_fallback("default dev singtun0", [ "awg0", "singtun0" ]), null,
+	deep_eq(pick_wan_fallback(routes, [ "awg0", "xtun0", "singtun0" ]), { wan_if: "eth1", wan_gw: "10.0.0.1" });
+	eq(pick_wan_fallback("default dev singtun0", [ "awg0", "xtun0", "singtun0" ]), null,
 		"только туннельные дефолты → null, не туннель-как-WAN");
 });
 
@@ -351,6 +351,31 @@ test("enabled_steps: копия несёт needs/rollback (на них вися�
 	// мутация копии не трогает реестр
 	by.vpn.needs = "mutated";
 	eq(enabled_steps({})[0].needs, "tunnel_conf");
+});
+
+test("vless: свой шаг и интерфейс, остальные туннели выключены", () => {
+	deep_eq(disabled_tunnels("vless"), [ "vpn", "singbox" ]);
+	deep_eq(tunnel_info("vless"), { step: "xray", tunnel_if: "xtun0", conf_key: "vless_link" });
+	ok(uses_xray("vless") && !uses_xray("awg") && !uses_xray("reality") && !uses_xray("bogus"));
+	eq(tunnel_conf("vless", { vless_link: "vless://x", awg_conf: "y" }), "vless://x");
+});
+
+test("conf_protocol: ссылка — vless, всё остальное — awg", () => {
+	eq(conf_protocol("  vless://id@host:443\n"), "vless");
+	eq(conf_protocol("VLESS://id@host:443"), "vless");
+	eq(conf_protocol("https://sub.example.com/x"), "vless");
+	eq(conf_protocol("[Interface]\nPrivateKey = x"), "awg");
+	eq(conf_protocol(null), "awg");
+});
+
+test("tunnel_health vless: нужны процессы, интерфейс и удачная проба", () => {
+	let up = { xray_running: true, tun_up: true };
+	eq(tunnel_health("vless", { ...up, probe_ok: true }), "up");
+	eq(tunnel_health("vless", up), "up", "пробы ещё не было — судим по процессам");
+	eq(tunnel_health("vless", { ...up, probe_ok: false }), "down");
+	eq(tunnel_health("vless", { ...up, tun_up: false }), "down");
+	eq(tunnel_health("vless", { tun_up: true, probe_ok: true }), "down");
+	eq(tunnel_health("vless", { hs_age: 5 }), "down", "рукопожатие AWG к VLESS не относится");
 });
 
 exit(summary());

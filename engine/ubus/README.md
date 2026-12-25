@@ -27,9 +27,10 @@
 | Метод | Тип | Доступ | Что делает |
 |---|---|---|---|
 | `preflight` | read | anon | `gather.uc \| check.uc --json` → отчёт гейткипера |
-| `status` | read | anon | режим, `tunnel_health` (здоровье АКТИВНОГО туннеля: awg — рукопожатие, legacy Full-тир — живой sing-box + поднятый TUN), кол-во direct-доменов, сервисы, наличие Wi-Fi (`wireless_present`) + текущий `ssid`, `forced` (пропущенные проверки железа) |
-| `check_lan_conflict` | read | anon | пересечение LAN/WAN-подсетей (`cidr_overlap`) + `suggest_ip` для замены |
-| `apply_lan_ip` | write | anon + **токен** | сменить LAN-IP: строгая `valid_lan_ip`, маска сохраняется, отложенный network restart |
+| `status` | read | anon | режим, `tunnel_health` (здоровье АКТИВНОГО туннеля: awg — рукопожатие, vless — процессы + проба через SOCKS, legacy Full-тир — живой sing-box + поднятый TUN), кол-во direct-доменов, сервисы, наличие Wi-Fi (`wireless_present`) + текущий `ssid`, `forced` (пропущенные проверки железа) |
+| `check_lan_conflict` | read | anon | нынешний адрес (`lan_ip`), пересечение LAN/WAN-подсетей (`cidr_overlap`), свободный адрес `suggest_ip` |
+| `apply_lan_ip` | write | anon + **токен** | сменить адрес роутера из мастера: `lan_move_error` → фон `steps/uplink/apply.uc lan <ip>` (маска и дополнительные адреса сохраняются) |
+| `set_lan_ip` | write | admin | то же из панели, после установки |
 | `install` | write | anon + **токен** | фон `install/run.uc` (preflight→snapshot→шаги→health→commit/rollback); `accept_risk:true` — пропустить soft-провалы preflight (флеш/RAM) по решению владельца |
 | `install_progress` | read | anon | шаг + хвост лога + done/result (для poll'а мастера и фоновых операций) |
 | `install_cancel` | write | anon + **токен** | прервать установку: kill process-group → дождаться смерти → маркер `cancelled` → откат через `run.uc --rollback` |
@@ -39,11 +40,16 @@
 | `set_domains` | write | admin | заменить свой список → `list/assemble.uc` (мусор → `rejected`) → переприменить dns; install.json — после успеха |
 | `service_restart` | write | admin | перезапуск сервиса: `vpn` (ifdown/ifup awg0) / `dns` / `doh` |
 | `set_dns_provider` | write | admin | сменить DNS-провайдера (= уровень фильтрации) — переприменить `steps/doh` |
-| `replace_awg_conf` | write | admin | замена AWG-конфига: sync-валидация → фон `install/replace_vpn.uc` (авто-rollback) |
-| `list_profiles` | read | admin | сохранённые AWG-серверы: имена, порядок, активный, автосмена, последняя смена — без секретов |
+| `replace_conf` | write | admin | замена конфига активного протокола (`conf`: `.conf` или `vless://`): sync-валидация → фон `install/replace_vpn.uc` (авто-rollback) |
+| `list_profiles` | read | admin | сохранённые серверы: имена, протокол, порядок, активный, автосмена, последняя смена — без секретов |
 | `add_profile` / `rename_profile` / `delete_profile` / `order_profiles` | write | admin | правка списка ([engine/profiles](../profiles/README.md)); `.conf` валидируется синхронно, активный не удаляется |
 | `update_profile_conf` | write | admin | новый `.conf` профиля; у подключённого — фоном через `replace_vpn.uc` с автооткатом |
-| `activate_profile` | write | admin | подключить профиль: на AWG — фон `replace_vpn.uc --profile`, с legacy Full-туннеля — `switch_tunnel("awg")` |
+| `activate_profile` | write | admin | подключить профиль: тот же протокол — фон `replace_vpn.uc --profile`, другой — `switch_tunnel` (полная смена с автооткатом) |
+| `setup_subscription` | write | token | мастер: скачать подписку и вернуть имена серверов; выбранное имя уходит в `install` полем `server` |
+| `set_subscription` / `refresh_subscription` | write | admin | фоном скачать подписку и обновить список серверов ([ADR 0011](../../docs/kb/decisions/0011-vless-xray.md)) |
+| `delete_subscription` | write | admin | забыть подписку и её серверы, кроме подключённого |
+| `check_profile` | write | admin | ответит ли сервер, не трогая текущий туннель: `alive` true / false / null (проверить нечем) |
+| `set_open_fallback` | write | admin | разрешить интернет без VPN, когда не отвечает ни один сервер |
 | `set_failover` | write | admin | вкл/выкл автосмену сервера сторожем ([ADR 0008](../../docs/kb/decisions/0008-awg-profiles.md)) |
 | `factory_reset` | write | admin | `confirm:"RESET"` → фон `install/reset.uc` (teardown cheburnet-конфигурации, НЕ firstboot) |
 | `diagnostics` | read | admin | пакет для поддержки: логи+состояние+версии с ВЫРЕЗАННЫМИ секретами (`lib/redact.uc`) |
@@ -80,7 +86,7 @@ rpcd-сессии (иначе SIGHUP при её закрытии убьёт у�
 `install_progress`: `done` = run.uc записал код выхода, `result` ∈ `ok`/`fail`/`crashed`.
 Проверенный паттерн v1.
 
-Тот же канал фон+poll переиспользуют `replace_awg_conf` (state `replacing-vpn`), `switch_to_awg`
+Тот же канал фон+poll переиспользуют `replace_conf` (state `replacing-vpn`), `switch_to_awg`
 (уход с legacy Full-тира, ADR 0010) и `factory_reset` (state `resetting`); общий PID-файл —
 взаимное исключение длинных операций.
 `install_cancel` убивает **process-group** (setsid сделал фон лидером группы) и пишет

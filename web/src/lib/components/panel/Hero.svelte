@@ -8,7 +8,7 @@
   let joke = $state(Math.floor(Math.random() * JOKES.length));
   const TONE = {
     up: 'bg-hero-ok text-hero-foreground', dns: 'bg-hero-bad text-hero-foreground',
-    down: 'bg-hero-bad text-hero-foreground', fixing: 'bg-hero-bad text-hero-foreground',
+    down: 'bg-hero-bad text-hero-foreground', offline: 'bg-hero-bad text-hero-foreground', fixing: 'bg-hero-bad text-hero-foreground',
     paused: 'bg-tile-sun text-foreground',
   };
 </script>

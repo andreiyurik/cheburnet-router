@@ -57,17 +57,17 @@ ucode -R engine/install/run.uc --dry-run < install.json   # показать п�
 ```
 
 Вход: `{ protocol, <conf_key>, root_password, ssid, wifi_key, domains, routing_opts{wan_if,...},
-disable:[шаги], ... }`, где `protocol` — только `awg` (`reality`/`hysteria2` — legacy, не ставятся:
-ADR 0010), а конфиг лежит под ключом этого протокола (`awg_conf` — соответствие задаёт `PROTOCOLS` в
+disable:[шаги], ... }`, где `protocol` — `awg` или `vless` (`reality`/`hysteria2` — legacy, не ставятся:
+ADR 0010), а конфиг лежит под ключом этого протокола (`awg_conf`, `vless_link` — соответствие задаёт `PROTOCOLS` в
 [install.uc](install.uc), см. `tunnel_conf`). Домены обычно готовит [list](../list/)
 (user + community); конфиг туннеля, пароли и SSID приносит пользователь (через ubus-payload 600 —
 содержит секреты).
 
 ## Соседние оркестраторы (router-side, QEMU)
 
-- **`replace_vpn.uc`** — замена AWG-конфига без переустановки: snapshot → vpn-шаг → ждать
+- **`replace_vpn.uc`** — замена конфига без переустановки: snapshot → vpn-шаг → ждать
   **свежий** handshake (новее старта, до 30 с) → commit / restore (авто-rollback: пользователь
-  не остаётся без туннеля). Запускает ubus-метод `replace_awg_conf` (фон+poll).
+  не остаётся без туннеля). Запускает ubus-метод `replace_conf` (фон+poll).
 - **`reapply.uc`** — вернуть runtime-часть data-plane (policy-routing) из сохранённой
   конфигурации. Зовётся hotplug-хуком при подъёме WAN (перезагрузка роутера, реконнект канала) и
   самим `run.uc` при откате поверх рабочей системы — ОДНА реализация на оба случая, иначе

@@ -1,4 +1,4 @@
-import { test, expect, AWG_CONF } from './fixtures.js';
+import { test, expect, AWG_CONF, VLESS_LINK } from './fixtures.js';
 
 const list = (page) => page.locator('[data-slot=profiles]');
 const row = (page, name) => list(page).getByRole('listitem').filter({ hasText: name });
@@ -32,7 +32,7 @@ test('добавить, поднять приоритет, включить ав
   await panel.open({}, 'server');
   await page.getByRole('button', { name: 'Добавить сервер' }).click();
   await page.getByLabel('Название').fill('Финляндия');
-  await page.getByLabel('Конфиг AmneziaWG').fill(AWG_CONF);
+  await page.getByLabel('Конфиг, ссылка или подписка').fill(AWG_CONF);
   await page.getByRole('button', { name: 'Сохранить сервер' }).click();
   await expect(page.getByText('Сервер «Финляндия» сохранён.')).toBeVisible();
   const items = list(page).getByRole('listitem');
@@ -49,7 +49,7 @@ test('добавление не того файла отбивается до о
   await panel.open({}, 'server');
   await page.getByRole('button', { name: 'Добавить сервер' }).click();
   await page.getByLabel('Название').fill('Тест');
-  await page.getByLabel('Конфиг AmneziaWG').fill('vless://example');
+  await page.getByLabel('Конфиг, ссылка или подписка').fill('PrivateKey = x');
   await page.getByRole('button', { name: 'Сохранить сервер' }).click();
   await expect(page.getByText('не конфиг AmneziaWG', { exact: false }).first()).toBeVisible();
   expect(await router.calls()).not.toContain('add_profile');
@@ -59,7 +59,7 @@ test('повтор названия: отказ движка показан, ф�
   await panel.open({}, 'server');
   await page.getByRole('button', { name: 'Добавить сервер' }).click();
   await page.getByLabel('Название').fill('Германия');
-  await page.getByLabel('Конфиг AmneziaWG').fill(AWG_CONF);
+  await page.getByLabel('Конфиг, ссылка или подписка').fill(AWG_CONF);
   await page.getByRole('button', { name: 'Сохранить сервер' }).click();
   await expect(page.getByText('уже есть', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Название')).toHaveValue('Германия');
@@ -103,8 +103,8 @@ for (const [result, text] of [['ok', 'Новый сервер применён']
     await page.getByRole('button', { name: 'Заменить конфиг' }).click();
     await expect(page.getByText(text, { exact: false })).toBeVisible({ timeout: 15_000 });
     const bg = await router.lastBg();
-    expect(bg.method).toBe('replace_awg_conf');
-    expect(bg.args.awg_conf).toContain('[Interface]');
+    expect(bg.method).toBe('replace_conf');
+    expect(bg.args.conf).toContain('[Interface]');
   });
 }
 
@@ -145,10 +145,60 @@ for (const [result, text] of [['ok', 'Переключено на AmneziaWG'], [
   });
 }
 
-test('роутер на AmneziaWG: следов других протоколов нет', async ({ page, panel }) => {
-  await panel.open({ vpnDown: true }, 'server');
-  await expect(list(page)).toBeVisible();
-  await expect(page.getByText(/VLESS|Hysteria/)).toHaveCount(0);
+const MIXED = { profiles: { active: 'p1', profiles: [
+  { id: 'p1', name: 'Германия', protocol: 'awg' }, { id: 'p2', name: 'Нидерланды', protocol: 'vless' }] } };
+
+test('в списке видно, каким протоколом работает каждый сервер', async ({ page, panel }) => {
+  await panel.open(MIXED, 'server');
+  await expect(row(page, 'Германия')).toContainText('AmneziaWG');
+  await expect(row(page, 'Нидерланды')).toContainText('VLESS');
+});
+
+test('VLESS: ссылка добавляется в то же поле, что и .conf', async ({ page, panel, router }) => {
+  await panel.open({}, 'server');
+  await page.getByRole('button', { name: 'Добавить сервер' }).click();
+  await page.getByLabel('Название').fill('Финляндия');
+  await page.getByLabel('Конфиг, ссылка или подписка').fill('trojan://p@h.example:443');
+  await page.getByRole('button', { name: 'Сохранить сервер' }).click();
+  await expect(page.getByText('Нужна ссылка одного сервера', { exact: false }).first()).toBeVisible();
+  expect(await router.calls()).not.toContain('add_profile');
+  await page.getByLabel('Конфиг, ссылка или подписка').fill(VLESS_LINK);
+  await expect(page.getByText('похоже на конфиг VLESS', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить сервер' }).click();
+  await expect(row(page, 'Финляндия')).toContainText('VLESS');
+});
+
+test('AmneziaWG → VLESS: предупреждает о времени, после смены подключён другой протокол', async ({ page, panel, router }) => {
+  await panel.open({ ...MIXED, bgPolls: 3 }, 'server');
+  await row(page, 'Нидерланды').getByRole('button', { name: 'Подключить' }).click();
+  await expect(row(page, 'Нидерланды')).toContainText('Меняю протокол');
+  await expect(page.getByText('Подключён «Нидерланды» — трафик идёт через него.')).toBeVisible({ timeout: 15_000 });
+  await expect(row(page, 'Нидерланды')).toContainText('Подключён');
+  expect((await router.state()).protocol).toBe('vless');
+});
+
+for (const [reason, text] of [['component:space', 'на роутере мало места'], ['component:ram', 'мало оперативной памяти'],
+  ['component:download', 'Не удалось скачать компонент'], ['health:tunnel:fetch', 'не ответил — прежний подключён обратно']]) {
+  test(`AmneziaWG → VLESS не удалось (${reason}): причина названа, прежний работает`, async ({ page, panel }) => {
+    await panel.open({ ...MIXED, bgResult: 'fail', bgReason: reason }, 'server');
+    await row(page, 'Нидерланды').getByRole('button', { name: 'Подключить' }).click();
+    await expect(page.getByText(text, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect(row(page, 'Германия')).toContainText('Подключён');
+  });
+}
+
+test('роутер на VLESS: замена ссылки без кнопки файла, главная зелёная', async ({ page, panel, router }) => {
+  await panel.open({ protocol: 'vless', profiles: { ...MIXED.profiles, active: 'p2' } });
+  await expect(page.locator('[data-slot=hero]')).toContainText('Всё работает');
+  await page.getByRole('link', { name: /^Сервер/ }).click();
+  await page.locator('#tunnel-group > summary').click();
+  await expect(page.getByRole('button', { name: 'Загрузить .conf' })).toHaveCount(0);
+  await page.getByLabel('Ссылка VLESS').fill('https://sub.example.com/x');
+  await expect(page.getByText('Это подписка', { exact: false }).first()).toBeVisible();
+  await page.getByLabel('Ссылка VLESS').fill(VLESS_LINK);
+  await page.getByRole('button', { name: 'Заменить конфиг' }).click();
+  await expect(page.getByText('Новый сервер применён (VLESS)', { exact: false })).toBeVisible({ timeout: 15_000 });
+  expect((await router.lastBg()).args.conf).toBe(VLESS_LINK);
 });
 
 test('ушли с экрана во время переключения: итог показан, главная обновлена', async ({ page, panel }) => {

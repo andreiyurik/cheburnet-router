@@ -37,6 +37,12 @@ const PROVIDERS = [
 	{ id: "cloudflare",           name: "Cloudflare",            category: "plain",
 	  description: "Быстрый, без фильтрации",
 	  url: "https://cloudflare-dns.com/dns-query",      bootstrap: "1.1.1.1,1.0.0.1" },
+	{ id: "alidns",               name: "AliDNS (Китай)",        category: "plain",
+	  description: "DNS от Alibaba, без блокировки рекламы",
+	  url: "https://dns.alidns.com/dns-query",          bootstrap: "223.5.5.5,223.6.6.6" },
+	{ id: "dnspod",               name: "DNSPod (Китай)",        category: "plain",
+	  description: "DNS от Tencent, без блокировки рекламы",
+	  url: "https://doh.pub/dns-query",                 bootstrap: "1.12.12.12,120.53.53.53" },
 ];
 
 function find(id) {

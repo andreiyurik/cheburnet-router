@@ -1,0 +1,46 @@
+#!/bin/sh /etc/rc.common
+START=12
+
+boot() { start; }
+
+start() {
+	mkdir -p /mnt/lab; mount /dev/vdb /mnt/lab
+	ip netns add world
+	ip link set eth1 netns world
+	ip link add cable0 type veth peer name up0 netns world
+	ip -n world link set lo up
+	for address in 198.51.100.10 198.51.100.80; do ip -n world addr add "$address/32" dev lo; done
+	ip -n world addr add 10.0.3.15/24 dev eth1
+	ip -n world link set eth1 up
+	ip -n world route add default via 10.0.3.2
+	ip -n world addr add 203.0.113.1/24 dev up0
+	ip -n world link set up0 up
+	ip link set cable0 up
+	ip netns exec world sysctl -qw net.ipv4.ip_forward=1
+	ip netns exec world nft -f - <<-N
+		table ip nat {
+			chain post { type nat hook postrouting priority 100; oifname "eth1" masquerade; }
+		}
+	N
+	ip netns exec world dnsmasq -C /dev/null --interface=up0 --bind-interfaces --port=0 \
+		--dhcp-range=203.0.113.100,203.0.113.150 --dhcp-option=3,203.0.113.1 --dhcp-option=6,10.0.3.3 \
+		--dhcp-leasefile=/tmp/world.leases --user=root --pid-file=/tmp/world-dhcp.pid
+	ip netns exec world uhttpd -p 198.51.100.80:80 -h /root/www -x /cgi-bin
+	ip netns exec world uhttpd -p 198.51.100.80:81 -h /root/sub
+	ip netns exec world /mnt/lab/reality-srv run -config /root/server.json >/tmp/server.log 2>&1 &
+
+	modprobe amneziawg
+	ip -n world link add wg type amneziawg
+	ip -n world addr add 10.8.0.1/24 dev wg
+	ip netns exec world awg set wg listen-port 51820 private-key /root/wg-server.key jc 4 jmin 40 jmax 70 s1 20 s2 30 h1 11 h2 12 h3 13 h4 14 \
+		peer "$(awg pubkey < /root/wg-client.key)" allowed-ips 10.8.0.2/32
+	ip -n world link set wg up
+
+	ip netns add home
+	ip link add home0 type veth peer name eth0 netns home
+	ip link set home0 up
+	ip -n home link set lo up
+	ip -n home addr add 10.0.2.50/24 dev eth0
+	ip -n home link set eth0 up
+	ip -n home route add default via 10.0.2.15
+}

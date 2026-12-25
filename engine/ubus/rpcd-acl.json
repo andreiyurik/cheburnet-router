@@ -15,6 +15,9 @@
             "ubus": {
                 "cheburnet": [
                     "apply_lan_ip",
+                    "setup_subscription",
+                    "setup_scan",
+                    "setup_join",
                     "install",
                     "install_cancel"
                 ]
@@ -40,6 +43,16 @@
             "ubus": {
                 "cheburnet": [
                     "apply_lan_ip",
+                    "setup_subscription",
+                    "set_subscription",
+                    "refresh_subscription",
+                    "delete_subscription",
+                    "set_lan_ip",
+                    "setup_scan",
+                    "setup_join",
+                    "uplink_scan",
+                    "uplink_join",
+                    "uplink_leave",
                     "install",
                     "install_cancel",
                     "set_mode",
@@ -50,13 +63,15 @@
                     "service_restart",
                     "set_dns_provider",
                     "switch_to_awg",
-                    "replace_awg_conf",
+                    "replace_conf",
                     "add_profile",
                     "rename_profile",
                     "update_profile_conf",
                     "delete_profile",
                     "order_profiles",
                     "activate_profile",
+                    "check_profile",
+                    "set_open_fallback",
                     "set_failover",
                     "install_token",
                     "factory_reset"

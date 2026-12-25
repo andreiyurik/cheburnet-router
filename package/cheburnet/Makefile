@@ -70,6 +70,12 @@ define Package/cheburnet/install
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/hotplug-recover.sh $(1)/etc/hotplug.d/iface/98-cheburnet-recover
 
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
+	$(INSTALL_BIN) ./files/hotplug-usb.sh $(1)/etc/hotplug.d/net/90-cheburnet-usb
+
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/cheburnet-xray.init $(1)/etc/init.d/cheburnet-xray
+
 	# ACL движка (выведена из реестра методов; см. engine/ubus/acl.uc).
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) $(CHEBURNET_REPO)/engine/ubus/rpcd-acl.json $(1)/usr/share/rpcd/acl.d/cheburnet.json

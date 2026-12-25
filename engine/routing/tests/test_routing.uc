@@ -101,20 +101,20 @@ test("render_nft: hook=output → mangle_output (путь netns-теста)", ()
 test("render_iprules: правило fwmark + default через WAN", () => {
 	let plan = build_plan([], { ipv6: false, wan_if: "eth0", wan_gw: "192.0.2.1" });
 	deep_eq(render_iprules(plan), [
-		"ip rule add fwmark 0x1 lookup 100",
+		"ip rule add fwmark 0x1 lookup 100 pref 10000",
 		"ip route add default via 192.0.2.1 dev eth0 table 100",
 	]);
 });
 test("render_iprules: без gw → маршрут только через dev", () => {
 	let plan = build_plan([], { ipv6: false, wan_if: "direct0" });
 	deep_eq(render_iprules(plan), [
-		"ip rule add fwmark 0x1 lookup 100",
+		"ip rule add fwmark 0x1 lookup 100 pref 10000",
 		"ip route add default dev direct0 table 100",
 	]);
 });
 test("render_iprules: без wan_if → только правило fwmark", () => {
 	let plan = build_plan([], { ipv6: false });
-	deep_eq(render_iprules(plan), [ "ip rule add fwmark 0x1 lookup 100" ]);
+	deep_eq(render_iprules(plan), [ "ip rule add fwmark 0x1 lookup 100 pref 10000" ]);
 });
 
 // --- режим TRAVEL: всё в туннель ---
@@ -138,7 +138,7 @@ test("opts: кастомные mark/table/set прокидываются в ре
 		"add set inet fw4 vpn_direct { type ipv4_addr; flags interval; }",
 		"add rule inet fw4 mangle_prerouting ip daddr @vpn_direct meta mark set 0x10",
 	]);
-	deep_eq(render_iprules(plan), [ "ip rule add fwmark 0x10 lookup 200" ]);
+	deep_eq(render_iprules(plan), [ "ip rule add fwmark 0x10 lookup 200 pref 10000" ]);
 });
 
 test("set_names: имена сетов [v4, v6] — источник для dns/status/reset", () => {
@@ -158,9 +158,9 @@ test("render_all: композиция всех артефактов + passthrou
 test("render_iprules: dns_uid → правило uidrange в ту же таблицу 100", () => {
 	let plan = build_plan([], { wan_if: "eth0", wan_gw: "192.0.2.1", dns_uid: 101 });
 	let out = join("\n", render_iprules(plan));
-	ok(index(out, "ip rule add uidrange 101-101 lookup 100") >= 0,
+	ok(index(out, "ip rule add uidrange 101-101 lookup 100 pref 10000") >= 0,
 		"резервный DoH-экземпляр уходит мимо туннеля тем же путём, что direct-трафик");
-	ok(index(out, "ip -6 rule add uidrange 101-101 lookup 100") >= 0, "и для v6");
+	ok(index(out, "ip -6 rule add uidrange 101-101 lookup 100 pref 10000") >= 0, "и для v6");
 });
 
 test("render_iprules: без dns_uid правила нет (чужая сборка без такого пользователя)", () => {

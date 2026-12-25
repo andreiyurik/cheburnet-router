@@ -9,7 +9,7 @@
 Set up an OpenWrt router once — every device on the Wi-Fi is covered: phones, laptops, smart TVs,
 consoles. No app to install per device. The router decides per request: domains on **your** direct
 list take the plain route (full speed, real IP — banks and local services keep working), all other
-traffic goes into an encrypted AmneziaWG tunnel. Several servers can be saved and switched in the
+traffic goes into an encrypted AmneziaWG or VLESS tunnel. Several servers can be saved and switched in the
 web panel without reinstalling.
 
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-25.12%2B-blue?logo=openwrt)](https://openwrt.org/)
@@ -31,14 +31,14 @@ web panel without reinstalling.
   direct-list domains into an nftables set, nftables marks the packets, policy routing sends them
   out through the WAN. Everything else defaults to the tunnel — a list miss leaks *into* the VPN,
   never out.
-- **No resident proxy on the fast path.** The data plane is pure kernel: dnsmasq + nftables +
+- **No resident proxy on the fast path.** With AmneziaWG the data plane is pure kernel: dnsmasq + nftables +
   `ip rule` + AmneziaWG. Runs on a 128 MB RAM router; throughput is not bound by a userspace hop.
-- **One protocol, in the kernel.** AmneziaWG only. VLESS+Reality and Hysteria2 (on `sing-box`) used
-  to be optional and are now frozen (tags `reality-final` / `hysteria2-final`,
-  [ADR 0010](docs/kb/decisions/0010-freeze-full-tier.md)). Honest limit: if a network blocks UDP
-  entirely, the tunnel will not come up there.
-- **Several AmneziaWG servers with failover.** Keep configs for different countries, switch in one
-  click, or let the watchdog move to the next server when the current one stops answering.
+- **Two protocols.** AmneziaWG runs in the kernel and is the default. VLESS (via Xray, by link or
+  subscription) is an option for networks where UDP does not work; Xray only carries the traffic,
+  routing stays in the kernel ([ADR 0011](docs/kb/decisions/0011-vless-xray.md)).
+- **Several servers with failover.** Save AmneziaWG and VLESS servers side by side, switch in one
+  click, or let the watchdog move to a working one and come back when the first recovers.
+- **Any uplink.** Cable, another Wi-Fi network, or a phone over USB.
 - **Engine written in [ucode](https://github.com/jow-/ucode)**, not shell or Python: real types and
   exceptions, native uci/ubus bindings, zero runtime footprint, architecture-independent package
   (`PKGARCH:=all`). Setup wizard is Svelte talking to the router over ubus RPC.
@@ -48,7 +48,7 @@ web panel without reinstalling.
 ## Installation
 
 Requires a router running OpenWrt 25.12+ (≥128 MB RAM, ≥16 MB free flash) and an AmneziaWG `.conf`
-from your own VPS or any compatible provider.
+or a VLESS link from your own VPS or any compatible provider.
 
 ```sh
 ssh-keygen -R 192.168.1.1; ssh root@192.168.1.1

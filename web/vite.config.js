@@ -15,7 +15,7 @@ export default defineConfig({
     outDir: '../package/cheburnet/files/web',
     emptyOutDir: true,
     assetsInlineLimit: 0,
-    // Один маленький бандл важнее код-сплита: меньше запросов, меньше флеша (см. web-wizard.md).
+    modulePreload: false,
     chunkSizeWarningLimit: 1500,
   },
 });

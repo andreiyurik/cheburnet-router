@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { viewFromHash, heroView, repairPlan, repairRefusal, repairFailure, flagFor } from './panel.js';
+import { viewFromHash, heroView, repairPlan, repairRefusal, repairFailure, flagFor, plainName } from './panel.js';
 
 describe('viewFromHash', () => {
   it('знает экраны, чужой якорь ведёт на главную', () => {
@@ -50,5 +50,15 @@ describe('flagFor', () => {
   it('Финляндия и Дания не путаются', () => {
     expect(flagFor('Финляндия')).not.toEqual(flagFor('Дания'));
     expect(flagFor('Дания')).toBeTruthy();
+  });
+});
+
+describe('имя сервера с флагом-эмодзи', () => {
+  it('флаг рисуем по эмодзи, из названия убираем', () => {
+    expect(plainName('🇳🇱Нидерланды')).toBe('Нидерланды');
+    expect(plainName('🇳🇱')).toBe('🇳🇱');
+    expect(plainName(null)).toBe('');
+    expect(flagFor('🇳🇱 Fast')).toEqual(flagFor('Нидерланды'));
+    expect(flagFor('Fast')).toBeNull();
   });
 });

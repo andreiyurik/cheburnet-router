@@ -64,7 +64,7 @@ if (rc2 != 0)
 // Зачем уборка — см. doh.uc (пакет иначе восстанавливает сток из своих backup-ключей).
 uci_batch(plan.dnsmasq_cleanup ?? [], "dhcp");
 
-sh("/etc/init.d/https-dns-proxy restart >/dev/null 2>&1");
+sh("/etc/init.d/https-dns-proxy enable >/dev/null 2>&1; /etc/init.d/https-dns-proxy restart >/dev/null 2>&1");
 sh("/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1");
 printf("doh: применено — резолверов %d, upstream dnsmasq → %s\n",
 	length(plan.servers), join(", ", plan.servers));

@@ -77,7 +77,7 @@ EOF
 # run_bootstrap DIR → код выхода; stdout+stderr в $DIR/out.log; ETC изолирован в $DIR/etc.
 run_bootstrap() {
     local dir="$1"
-    PATH="$dir:/usr/bin:/bin" CHEBURNET_ETC="$dir/etc" \
+    PATH="$dir:/usr/bin:/bin" CHEBURNET_ETC="$dir/etc" USB_BUS="$dir/usb" ROOT_DIR="$dir" \
         sh "$SCRIPT" > "$dir/out.log" 2>&1
 }
 
@@ -134,6 +134,22 @@ echo "192.168.8.1/24 fd00::1/64" > "$d/.lan_ip"
 if run_bootstrap "$d" && grep -q 'http://192.168.8.1/cheburnet/' "$d/out.log"; then
     ok "LAN_IP: '192.168.8.1/24 …' нормализован в 192.168.8.1"
 else bad "LAN_IP: CIDR/список сломал ссылку (см. $d/out.log)"; fi
+
+d="$T/nousb"; make_env "$d"; installed_ok "$d"
+if run_bootstrap "$d" && ! grep -q 'usb-net' "$d/.apk_calls"; then
+    ok "USB: порта нет — драйверы телефона не ставятся"
+else bad "USB: драйверы ставятся роутеру без порта"; fi
+
+d="$T/usb"; make_env "$d"; installed_ok "$d"; mkdir -p "$d/usb/usb1"
+if run_bootstrap "$d" && grep -q 'kmod-usb-net-rndis' "$d/.apk_calls" && grep -q 'ipheth usbmuxd' "$d/.apk_calls"; then
+    ok "USB: порт есть — драйверы Android и iPhone ставятся"
+else bad "USB: драйверы не ставятся (см. $d/out.log)"; fi
+
+d="$T/usbfail"; make_env "$d"; installed_ok "$d"; mkdir -p "$d/usb/usb1"
+sed -i '2i case "$*" in *usb-net*) exit 1 ;; esac' "$d/apk"
+if run_bootstrap "$d" && grep -q '/cheburnet/?token=' "$d/out.log" && grep -q 'драйверы iPhone не встали' "$d/out.log"; then
+    ok "USB: драйверы не встали — установка всё равно доходит до конца"
+else bad "USB: отказ драйверов сорвал установку (см. $d/out.log)"; fi
 
 # 8. uci без ключа → фолбэк 192.168.1.1 (а не пустой хост в ссылке).
 d="$T/lanmiss"; make_env "$d"; installed_ok "$d"; : > "$d/.lan_ip"

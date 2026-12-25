@@ -38,7 +38,7 @@ test("add: не больше MAX_PROFILES", () => {
 	for (let i = 0; i < MAX_PROFILES; i++) st = add(st, sprintf("S%d", i)).state;
 	let r = add(st, "лишний");
 	ok(!r.ok);
-	ok(index(r.error, "16") >= 0);
+	ok(index(r.error, sprintf("%d", MAX_PROFILES)) >= 0);
 });
 
 test("rename / remove: активный удалить нельзя, остальные — можно", () => {
@@ -137,4 +137,27 @@ test("public_view: без секретов; активный виден толь
 	ok(!r.profiles[0].active);
 });
 
-summary();
+test("home: сторож помнит, с какого сервера ушёл; выбор человека отменяет возврат", () => {
+	let away = mark_active(three(), "p2", 1, true);
+	eq(away.home, "p1");
+	let further = mark_active(away, "p3", 2, true);
+	eq(further.home, "p1", "ушли дальше — домой всё равно на первый");
+	eq(mark_active(further, "p1", 3, true).home, null);
+	eq(mark_active(further, "p2", 3, false).home, null);
+	eq(mark_active(further, further.active, 3, false).home, "p1", "у подключённого обновился конфиг — цель возврата та же");
+	eq(remove(away, "p1").state.home, null, "удалённого сервера не ждём");
+	eq(mark_active(away, "p3", 7, false).profiles[2].used, 7);
+	eq(normalize({ home: "p9" }).home, null);
+});
+
+test("decide_failover: интернет без VPN — только с разрешения, после всех серверов и при живом интернете", () => {
+	let ctx = { st: three(), eligible: true, open: true, tunnel_alive: false, wan_online: true };
+	deep_eq(run(FAILOVER_AFTER, ctx).action, { profile: "p2" }, "сначала запасные");
+	deep_eq(run(FAILOVER_AFTER + 2, ctx).action, { open: true });
+	deep_eq(run(FAILOVER_AFTER, { ...ctx, eligible: false }).action, { open: true }, "автосмена выключена — сразу");
+	eq(run(FAILOVER_AFTER - 1, { ...ctx, eligible: false }).action, null);
+	eq(run(FAILOVER_AFTER + 5, { ...ctx, wan_online: false }).action, null);
+	eq(run(FAILOVER_AFTER + 5, { ...ctx, open: false }).action, null);
+});
+
+exit(summary());

@@ -13,6 +13,8 @@ PublicKey = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=
 Endpoint = vpn.example.com:51820
 AllowedIPs = 0.0.0.0/0`;
 
+export const VLESS_LINK = 'vless://11111111-2222-3333-4444-555555555555@vpn.example.com:443?type=tcp&security=reality&pbk=KEY&sni=www.example.com#Test';
+
 export const ADMIN_PASS = 'panel-pass-1';
 
 export const test = base.extend({
@@ -57,3 +59,8 @@ export const test = base.extend({
     expect(errors, 'ошибки JavaScript на странице').toEqual([]);
   },
 });
+
+export const serveNewAddress = (page, ip) => page.route(`http://${ip}/**`, (route) =>
+  route.request().url().includes('.png')
+    ? route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') })
+    : route.fulfill({ contentType: 'text/html', body: '<h1>Новый адрес</h1>' }));

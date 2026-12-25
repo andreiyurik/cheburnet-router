@@ -200,7 +200,7 @@ vm_ssh "nslookup downloads.openwrt.org 2>&1 | grep -q 'Address.*\\.'" \
 echo "  ✓ секции и маршруты сняты, интернет на роутере цел"
 
 # ─── 6. обычное применение (замена сервера) вооружает за один проход ─────────
-# Путь replace_awg_conf/switch_to_awg: секции интерфейса и маршрута уезжают одним uci batch.
+# Путь replace_conf/switch_to_awg: секции интерфейса и маршрута уезжают одним uci batch.
 echo "→ ПРОВЕРКА 6: обычное применение (без --arm) сразу ставит half-routes"
 vm_ssh "cat /tmp/awg.conf | ucode -R $ENGINE/steps/vpn/apply.uc" \
     || { echo "  ✗ шаг vpn упал"; exit 1; }

@@ -11,7 +11,7 @@
 
 import { test, eq, ok, summary } from "../../lib/assert.uc";
 import { sh } from "../../lib/proc.uc";
-import { writefile, readfile, unlink, mkdir, access } from "fs";
+import { writefile, readfile, unlink, mkdir, access, chmod } from "fs";
 
 const HERE = sourcepath(0, true);
 const RPCD = HERE + "/../rpcd-cheburnet";
@@ -271,10 +271,10 @@ test("switch_to_awg с legacy reality/hysteria2: битый .conf → отказ
 });
 
 // Роутер, оставшийся на заморожённом Full-тире: сервер не меняется, путь один — уйти на AWG.
-test("replace_awg_conf: активен legacy reality → «больше не поддерживается… переключитесь на AmneziaWG»", () => {
+test("replace_conf: активен legacy reality → «больше не поддерживается… переключитесь на AmneziaWG»", () => {
 	reset_sb();
 	put_cfg({ protocol: "reality" });
-	let r = rpc("replace_awg_conf", { awg_conf: "x" });
+	let r = rpc("replace_conf", { conf: "x" });
 	err_has(r, "VLESS+Reality больше не поддерживается", "назван активный туннель и его статус");
 	err_has(r, "переключитесь на AmneziaWG", "и выход");
 });
@@ -501,11 +501,62 @@ test("get_domains: отдаёт свой список; без конфигура
 
 // === check_lan_conflict: на хосте фактов нет → честное «проверять нечего» ===
 
-test("check_lan_conflict без фактов сети → conflict=false с причиной", () => {
+test("check_lan_conflict без фактов сети: конфликта нет, свободный адрес предложен", () => {
 	reset_sb();
 	let r = rpc("check_lan_conflict", {});
-	eq(r.conflict, false, "без lan/wan cidr конфликт не выдумывается");
-	ok(type(r.reason) == "string", "причина объяснена");
+	eq(r.conflict, false);
+	eq(r.suggest_ip, "192.168.2.1");
+});
+
+test("смена адреса: движок получает проверенный адрес, мастер не принимает её за установку", () => {
+	for (let c in [ [ "set_lan_ip", { ip: "192.168.77.1" } ], [ "apply_lan_ip", { ip: "192.168.77.1", token: "T" } ] ]) {
+		reset_sb();
+		put_token("T");
+		let dir = SB + "/engine-lan";
+		sh(sprintf("mkdir -p %s/steps/uplink", shq(dir)));
+		writefile(dir + "/steps/uplink/apply.uc", sprintf("import { writefile } from 'fs'; writefile('%s/lan-args', join(' ', ARGV)); sleep(4000);\n", SB));
+		let r = rpc(c[0], c[1], { engine: dir });
+		eq(r.status, "applied", c[0]);
+		eq(r.new_ip, "192.168.77.1");
+		sh("sleep 0.5");
+		eq(readfile(SB + "/lan-args"), "lan 192.168.77.1");
+		eq(rpc("status", {}).installing, false);
+		err_has(rpc("set_lan_ip", { ip: "192.168.78.1" }), "операция уже выполняется", "вторая смена ждёт");
+		sh("sleep 4");
+	}
+});
+
+test("запрет интернета без VPN и поездка снимают автопаузу, ручную не трогают", () => {
+	for (let c in [ [ true, "--resume" ], [ false, "" ] ])
+		for (let call in [ [ "set_open_fallback", { enabled: false } ], [ "set_mode", { mode: "travel" } ] ]) {
+			reset_sb();
+			let dir = SB + "/engine-pause";
+			sh(sprintf("rm -rf %s; mkdir -p %s/install %s/steps/dns", shq(dir), shq(dir), shq(dir)));
+			writefile(dir + "/install/reapply.uc", "exit(0);\n");
+			writefile(dir + "/steps/dns/apply.uc", "exit(0);\n");
+			writefile(dir + "/install/pause.uc", "import { writefile } from 'fs'; writefile('" + SB + "/pause-args', join(' ', ARGV));\n");
+			unlink(SB + "/pause-args");
+			writefile(ETC + "/install.json", sprintf("%J", { protocol: "awg", paused: true, paused_auto: c[0], routing_opts: { mode: "home" } }));
+			ok(!rpc(call[0], call[1], { engine: dir }).error, call[0]);
+			eq(readfile(SB + "/pause-args") ?? "", c[1], sprintf("%s, auto=%s", call[0], c[0]));
+		}
+});
+
+test("переключение протокола не выглядит установкой, установка выглядит", () => {
+	for (let c in [ [ "starting", true ], [ "switching-vless", false ], [ "replacing-vpn", false ] ]) {
+		reset_sb();
+		put_live_pid();
+		writefile(STATE + "/operation", c[0] + "\n");
+		writefile(STATE + "/state", "vpn\n");
+		eq(rpc("status", {}).installing, c[1], c[0]);
+	}
+});
+
+test("смена адреса: мусор отбит до запуска движка", () => {
+	reset_sb();
+	for (let ip in [ "10.0.0.1", "192.168.2.255", "192.168.2.1;id" ])
+		err_has(rpc("set_lan_ip", { ip }), "192.168.X.Y", ip);
+	ok(!access(STATE + "/pid"));
 });
 
 // === профили AWG-серверов ===
@@ -513,11 +564,11 @@ test("check_lan_conflict без фактов сети → conflict=false с пр
 test("профили: add/list/rename/order/set_failover — без секретов в ответе, .conf с правами 600", () => {
 	reset_sb();
 	put_cfg({ protocol: "awg", routing_opts: {} });
-	let r = rpc("add_profile", { name: "Германия", awg_conf: AWG_OK });
+	let r = rpc("add_profile", { name: "Германия", conf: AWG_OK });
 	eq(r.profiles[0].name, "Германия", sprintf("%J", r));
 	ok(index(sprintf("%J", r), "PrivateKey") < 0, "конфиг в ответ не уезжает");
 	eq(trim(sh(sprintf("stat -c %%a %s/profiles/p1.conf", shq(ETC)))), "600", "приватный ключ — 600");
-	rpc("add_profile", { name: "Нидерланды", awg_conf: AWG_OK });
+	rpc("add_profile", { name: "Нидерланды", conf: AWG_OK });
 	eq(rpc("rename_profile", { id: "p2", name: "Амстердам" }).profiles[1].name, "Амстердам");
 	eq(rpc("order_profiles", { ids: [ "p2", "p1" ] }).profiles[0].id, "p2");
 	eq(rpc("set_failover", { enabled: true }).auto, true);
@@ -526,18 +577,18 @@ test("профили: add/list/rename/order/set_failover — без секрет
 
 test("профили: битый .conf и дубль имени отбиты синхронно; чужой id — отказ", () => {
 	reset_sb();
-	err_has(rpc("add_profile", { name: "X", awg_conf: "мусор" }), "AWG-конфиг не разобран", "битый conf");
+	err_has(rpc("add_profile", { name: "X", conf: "мусор" }), "AWG-конфиг не разобран", "битый conf");
 	ok(!access(ETC + "/profiles.json"), "ничего не записано");
-	rpc("add_profile", { name: "X", awg_conf: AWG_OK });
-	err_has(rpc("add_profile", { name: "X", awg_conf: AWG_OK }), "уже есть", "дубль");
+	rpc("add_profile", { name: "X", conf: AWG_OK });
+	err_has(rpc("add_profile", { name: "X", conf: AWG_OK }), "уже есть", "дубль");
 	err_has(rpc("activate_profile", { id: "../../etc/shadow" }), "нет такого", "чужой id");
-	err_has(rpc("update_profile_conf", { id: "p9", awg_conf: AWG_OK }), "нет такого", "несуществующий id");
+	err_has(rpc("update_profile_conf", { id: "p9", conf: AWG_OK }), "нет такого", "несуществующий id");
 });
 
 test("профили: активный удалить нельзя, неактивный — удаляется вместе с .conf", () => {
 	reset_sb();
-	rpc("add_profile", { name: "A", awg_conf: AWG_OK });
-	rpc("add_profile", { name: "B", awg_conf: AWG_OK });
+	rpc("add_profile", { name: "A", conf: AWG_OK });
+	rpc("add_profile", { name: "B", conf: AWG_OK });
 	let st = json(readfile(ETC + "/profiles.json")); st.active = "p1";
 	writefile(ETC + "/profiles.json", sprintf("%J", st));
 	err_has(rpc("delete_profile", { id: "p1" }), "подключён", "активный");
@@ -558,12 +609,118 @@ function stub_replace() {
 test("activate_profile на AWG: фоном replace_vpn.uc --profile <id> с .conf профиля", () => {
 	reset_sb();
 	put_cfg({ protocol: "awg", routing_opts: {} });
-	rpc("add_profile", { name: "A", awg_conf: AWG_OK });
+	rpc("add_profile", { name: "A", conf: AWG_OK });
 	unlink(SB + "/replace-seen.txt");
 	let r = rpc("activate_profile", { id: "p1" }, { engine: stub_replace() });
 	eq(r.status, "started", sprintf("%J", r));
 	for (let i = 0; i < 50 && !access(SB + "/replace-seen.txt"); i++) sh("sleep 0.1");
 	eq(readfile(SB + "/replace-seen.txt"), "--profile p1|" + AWG_OK);
+});
+
+const VLESS_OK = "vless://11111111-2222-3333-4444-555555555555@192.0.2.7:443?security=tls&sni=a.example.com";
+
+test("add_profile: протокол узнаётся по вставленному тексту, ошибка ссылки — словами", () => {
+	reset_sb();
+	put_cfg({ protocol: "awg", routing_opts: {} });
+	rpc("add_profile", { name: "A", conf: AWG_OK });
+	let r = rpc("add_profile", { name: "B", conf: VLESS_OK });
+	eq(join(" ", map(r.profiles, (p) => p.protocol)), "awg vless", sprintf("%J", r));
+	err_has(rpc("add_profile", { name: "C", conf: "https://sub.example.com/x" }), "подписка");
+	err_has(rpc("update_profile_conf", { id: "p2", conf: AWG_OK }), "добавьте новый сервер");
+	err_has(rpc("replace_conf", { conf: VLESS_OK }), "активный туннель — AmneziaWG");
+});
+
+function stub_curl(body, code) {
+	writefile(SB + "/sub-body", body);
+	writefile(BIN + "/curl", sprintf("#!/bin/sh\necho x >> %s/curl-calls\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\ncat %s/sub-body > \"$out\"\nprintf %s\nexit %d\n",
+		SB, SB, code ?? "200", code ? 22 : 0));
+	chmod(BIN + "/curl", 0o755);
+}
+const SUB_URL = "https://sub.example.com/new/TOKEN", SUB_OPTS = { with_singbox: true };
+
+test("подписка в мастере: наружу только имена, выбранный сервер уходит в установку вместе с запасными", () => {
+	reset_sb();
+	put_token("T");
+	stub_curl(VLESS_OK + "#One\n" + replace(VLESS_OK, "192.0.2.7", "192.0.2.8") + "#Two\nss://x@192.0.2.1:1");
+	let r = rpc("setup_subscription", { url: ` ${SUB_URL} `, token: "T" }, SUB_OPTS);
+	eq(sprintf("%J", r), '{ "servers": [ "One", "Two" ], "skipped": 1 }');
+	eq(trim(sh(sprintf("stat -c %%a %s/subscription.json", shq(STATE)))), "600");
+	unlink(SB + "/curl-calls");
+	let base = { protocol: "vless", vless_link: SUB_URL, root_password: "12345678", token: "T" };
+	err_has(rpc("install", { ...base, server: "Three" }, SUB_OPTS), "выберите сервер");
+	err_has(rpc("install", base, SUB_OPTS), "выберите сервер");
+	ok(!access(ETC + "/install.json"), "до выбора ничего не записано");
+	eq(rpc("install", { ...base, server: "Two" }, { ...SUB_OPTS, engine: stub_run() }).status, "started");
+	let p = json(readfile(STATE + "/install-payload.json"));
+	ok(index(p.vless_link, "vless://") == 0 && index(p.vless_link, "192.0.2.8") > 0);
+	eq(join(" ", [ p.subscription.url, p.subscription.server, length(p.subscription.servers) ]), SUB_URL + " Two 2");
+	ok(!access(SB + "/curl-calls"), "второй раз не скачиваем");
+});
+
+test("подписка: отказ сервиса, не https и чужой код — словами", () => {
+	reset_sb();
+	put_token("T");
+	stub_curl("x", "403");
+	err_has(rpc("setup_subscription", { url: SUB_URL, token: "T" }, SUB_OPTS), "не признал эту подписку");
+	err_has(rpc("setup_subscription", { url: "http://a.example/x", token: "T" }, SUB_OPTS), "https://");
+	err_has(rpc("setup_subscription", { url: SUB_URL, token: "WRONG" }, SUB_OPTS), "неверный install-токен");
+	err_has(rpc("set_subscription", { url: "file:///etc/shadow" }), "https://");
+	ok(!access(STATE + "/subscription.json"));
+});
+
+test("подписка в панели: добавление фоном, мастер не путает его с установкой; удаление стирает адрес", () => {
+	reset_sb();
+	put_cfg({ protocol: "awg", routing_opts: {} });
+	stub_curl(VLESS_OK + "#One");
+	eq(rpc("set_subscription", { url: SUB_URL }, SUB_OPTS).status, "started");
+	for (let i = 0; i < 80 && !access(STATE + "/done"); i++) sh("sleep 0.1");
+	eq(rpc("install_progress", {}).result, "ok", readfile(STATE + "/install.log"));
+	let r = rpc("list_profiles", {});
+	eq(r.subscription.host, "sub.example.com");
+	eq(r.profiles[0].subscribed, true);
+	ok(index(sprintf("%J", r), "TOKEN") < 0);
+	ok(!access(STATE + "/install-payload.json"), "адрес подписки не остаётся в /tmp");
+	eq(length(rpc("delete_subscription", {}).profiles), 0);
+	ok(!access(ETC + "/subscription") && !access(ETC + "/profiles/p1.conf"));
+});
+
+test("activate_profile другого протокола: полная смена туннеля с адресом профиля", () => {
+	for (let c in [ { from: "awg", conf: VLESS_OK, to: "vless", key: "vless_link" },
+	                { from: "vless", conf: AWG_OK, to: "awg", key: "awg_conf" },
+	                { from: "reality", conf: VLESS_OK, to: "vless", key: "vless_link" } ]) {
+		reset_sb();
+		put_cfg({ protocol: c.from, routing_opts: {} });
+		rpc("add_profile", { name: "B", conf: c.conf });
+		let r = rpc("activate_profile", { id: "p1" }, { engine: stub_run() });
+		eq(r.status, "started", sprintf("%J", r));
+		let p = json(readfile(STATE + "/install-payload.json"));
+		eq(join(" ", [ p.protocol, p.profile_id, p[c.key] == c.conf ]), c.to + " p1 true");
+		eq(json(readfile(ETC + "/install.json.prev")).protocol, c.from);
+	}
+});
+
+test("status: неудачная проба VLESS видна панели, AmneziaWG её не касается", () => {
+	reset_sb();
+	writefile(STATE + "/xray-probe.json", sprintf("%J", { ok: false, at: time() }));
+	put_cfg({ protocol: "vless", routing_opts: {} });
+	eq(rpc("status", {}).tunnel_health, "down");
+	eq(rpc("status", {}).protocol, "vless");
+});
+
+test("проверка сервера: ответ для панели, чужой id отбит; разрешение на интернет без VPN сохраняется", () => {
+	reset_sb();
+	put_cfg({ protocol: "awg", routing_opts: {} });
+	rpc("add_profile", { name: "A", conf: AWG_OK });
+	let dir = stub_replace();
+	sh(sprintf("mkdir -p %s/profiles", shq(dir)));
+	for (let c in [ [ "alive", true ], [ "dead", false ], [ "unknown", null ] ]) {
+		writefile(dir + "/profiles/check.uc", `print("${c[0]}\\n");`);
+		eq(rpc("check_profile", { id: "p1" }, { engine: dir }).alive, c[1]);
+	}
+	err_has(rpc("check_profile", { id: "p9" }), "нет такого");
+	eq(rpc("list_profiles", {}).open, false, "по умолчанию мимо VPN — ничего");
+	eq(rpc("set_open_fallback", { enabled: true }).open, true);
+	eq(rpc("list_profiles", {}).open, true);
 });
 
 let rc = summary();

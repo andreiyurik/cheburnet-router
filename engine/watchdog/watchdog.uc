@@ -3,7 +3,8 @@
 // ИНВАРИАНТ: молчим при норме — cron-лог каждые 5 минут забил бы диагностику; пустой журнал = норма.
 
 import { failed_ids, repairs } from "../invariants/invariants.uc";
-import { tunnel_info, default_protocol, uses_singbox } from "../install/install.uc";
+import { tunnel_info, default_protocol, uses_singbox, uses_xray } from "../install/install.uc";
+import { SERVICE as XRAY_SERVICE, NET_IFACE as XRAY_IFACE } from "../steps/xray/xray.uc";
 import { service_name as sb_service, network_sections as sb_net } from "../steps/singbox/singbox.uc";
 
 // Сколько раз подряд пробуем ОДНУ И ТУ ЖЕ починку, прежде чем признать, что само не чинится.
@@ -102,6 +103,9 @@ function restart_tunnel_cmd(cfg) {
 	if (uses_singbox(protocol))
 		return sprintf("/etc/init.d/%s restart >/dev/null 2>&1; sleep 1; ifup %s >/dev/null 2>&1",
 			sb_service(null), sb_net(null)[0]);
+	if (uses_xray(protocol))
+		return sprintf("rm -f /tmp/cheburnet/xray-probe.json; /etc/init.d/%s restart >/dev/null 2>&1; sleep 2; ifup %s >/dev/null 2>&1",
+			XRAY_SERVICE, XRAY_IFACE);
 	let tif = tunnel_info(protocol).tunnel_if;
 	return sprintf("ifdown %s 2>/dev/null; sleep 1; ifup %s 2>/dev/null", tif, tif);
 }

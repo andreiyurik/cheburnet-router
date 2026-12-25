@@ -1,4 +1,4 @@
-export const VIEWS = ['home', 'sites', 'server', 'filter', 'settings', 'help'];
+export const VIEWS = ['home', 'sites', 'server', 'filter', 'internet', 'settings', 'help'];
 
 export function viewFromHash(hash) {
   const id = String(hash ?? '').replace(/^#/, '');
@@ -15,14 +15,17 @@ export const JOKES = [
   'Поезд пришёл по расписанию. Туннель держится!',
 ];
 
-export function heroView(kind, { mode = 'home', name = '', legacy = false } = {}) {
+export function heroView(kind, { mode = 'home', name = '', legacy = false, auto = false } = {}) {
   const travel = mode === 'travel';
   const server = name ? `Сервер ${name}` : 'VPN-сервер';
   switch (kind) {
     case 'none':
       return { title: 'VPN не настроен', text: 'Интернет идёт напрямую, без защиты.', say: 'Дайте мне конфиг, и поедем.' };
     case 'paused':
+      if (auto) return { title: 'VPN не отвечает', text: 'Интернет пока идёт напрямую, без защиты. VPN оживёт — она включится сама.', say: 'Караулю. Как только ответит — поедем.' };
       return { title: 'Защита выключена', text: 'Интернет идёт напрямую, мимо VPN. Настройки сохранены.', say: 'Отдыхаю. Позовёте — вернусь.' };
+    case 'offline':
+      return { title: 'Нет интернета', text: 'До роутера не доходит ни кабель, ни Wi-Fi, ни телефон.', say: 'VPN ни при чём: рельсы не подвели.' };
     case 'down':
       return {
         title: 'Нет связи с VPN',
@@ -88,10 +91,27 @@ const COUNTRIES = [
   ['LU', /люксембург|luxembourg/, H('#e8404b', '#fff', '#3fa9dc')],
 ];
 
+const REGION = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+const regionCode = (flag) => [...flag].map((c) => String.fromCharCode(c.codePointAt(0) - 0x1F1E6 + 65)).join('');
+
+export const plainName = (name) => String(name ?? '').replace(REGION, '').trim() || String(name ?? '');
+
 export function flagFor(name) {
-  const text = String(name ?? '');
+  const text = String(name ?? '').replace(REGION, (flag) => ` ${regionCode(flag)} `);
   const lower = text.toLowerCase();
   const tokens = text.split(/[^A-Za-z]+/);
   const hit = COUNTRIES.find(([code, re]) => re.test(lower) || tokens.includes(code));
   return hit ? hit[2] : null;
+}
+
+export const BAND_NAMES = { '2g': '2,4 ГГц', '5g': '5 ГГц', '6g': '6 ГГц' };
+
+export function uplinkView(uplink) {
+  const wifi = uplink?.wifi;
+  switch (uplink?.active) {
+    case 'cable': return { value: 'Кабель', hint: wifi ? `в запасе Wi-Fi «${wifi.ssid}»` : 'самый надёжный способ' };
+    case 'usb': return { value: 'Телефон', hint: 'по USB' };
+    case 'wifi': return { value: wifi?.ssid ?? 'Wi-Fi', hint: `по Wi-Fi${BAND_NAMES[wifi?.band] ? `, ${BAND_NAMES[wifi.band]}` : ''}` };
+    default: return { value: 'Нет', hint: 'подключить кабель, Wi-Fi или телефон' };
+  }
 }

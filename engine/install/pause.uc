@@ -14,7 +14,7 @@ let ENGINE = SELF + "/..";
 const ETC = getenv("ETC_CHEBURNET") ?? "/etc/cheburnet";
 const CFG = ETC + "/install.json";
 
-let resume = (length(ARGV) > 0 && ARGV[0] == "--resume");
+let resume = ARGV[0] == "--resume", by_watchdog = ARGV[0] == "--auto";
 
 let raw = readfile(CFG);
 if (!raw || substr(trim(raw), 0, 1) != "{") {
@@ -26,6 +26,7 @@ let ro = (type(cfg.routing_opts) == "object") ? cfg.routing_opts : {};
 let step = tunnel_info(cfg.protocol ?? default_protocol()).step;
 
 cfg.paused = !resume;
+cfg.paused_auto = by_watchdog;
 if (!writefile(CFG, sprintf("%J\n", cfg)))
 	die("pause: не смог записать install.json — состояние осталось бы неизвестным");
 

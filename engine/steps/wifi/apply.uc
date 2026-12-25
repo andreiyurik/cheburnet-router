@@ -27,9 +27,12 @@ if (!match(radios, /^[0-9]+$/) || int(radios) == 0) {
 }
 
 // Перечислить секции wifi-iface. busybox awk: тип-строка `wireless.<sect>=wifi-iface`.
+function option(section, name) {
+	return trim(sh(sprintf("uci -q get wireless.%s.%s 2>/dev/null", section, name)));
+}
 function list_ifaces() {
 	let out = trim(sh("uci -q show wireless | awk -F'[.=]' '/=wifi-iface$/{print $2}'"));
-	return length(out) > 0 ? split(out, /\n+/) : [];
+	return filter(length(out) > 0 ? split(out, /\n+/) : [], (s) => option(s, "mode") != "sta");
 }
 let ifaces = list_ifaces();
 // Радио есть, но iface не сгенерирован (редкий lkm-случай) — попробовать и перечислить снова (как v1).
@@ -43,7 +46,9 @@ if (length(ifaces) == 0) {
 let full = trim(sh("apk list --installed 2>/dev/null | grep -c '^wpad-mbedtls-'"));
 let enc = (match(full, /^[0-9]+$/) && int(full) > 0) ? "sae-mixed" : "psk2+ccmp";
 
-let plan = build_wifi_plan(ifaces, { ssid: ssid, key: key, encryption: enc });
+let busy = option("cheburnet_uplink", "device");
+let parked = filter(ifaces, (s) => length(busy) > 0 && option(s, "device") == busy);
+let plan = build_wifi_plan(ifaces, { ssid: ssid, key: key, encryption: enc, parked: parked });
 if (!plan.ok) {
 	for (let i = 0; i < length(plan.errors); i++) warn("wifi: " + plan.errors[i] + "\n");
 	exit(1);

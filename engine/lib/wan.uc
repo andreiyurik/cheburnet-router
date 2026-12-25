@@ -1,22 +1,37 @@
-// wan.uc — WAN роутера (импурно): одна реализация «какой интерфейс смотрит наружу» для
-// оркестратора, reapply, invariants и шагов туннелей. Чистый разбор — route.uc / preflight/parse.uc.
-
-import { sh } from "./proc.uc";
-import { pick_wan_fallback } from "./route.uc";
+import { sh, shellquote } from "./proc.uc";
+import { pick_wan_fallback, pick_uplink, parse_link } from "./route.uc";
 import { parse_wan_route } from "../preflight/parse.uc";
 import { tunnel_ifs } from "../install/install.uc";
 
-// detect_wan() → { wan_if, wan_gw|null } или null. netifd — первичный источник (знает WAN, даже
-// когда дефолт у туннеля); фолбэк — первый дефолт `ip route` МИМО туннельных интерфейсов.
-function detect_wan() {
-	let wr = parse_wan_route(sh("ubus call network.interface.wan status 2>/dev/null"));
-	return wr ?? pick_wan_fallback(sh("ip -4 route show default 2>/dev/null"), tunnel_ifs());
+function parse(text) {
+	return substr(trim(text), 0, 1) == "{" ? json(text) : null;
 }
 
-// wait_wan_default(tries?) → bool: в main есть дефолт мимо туннелей; нет — один `ifup wan` и
-// ожидание до tries секунд (netifd поднимает интерфейсы асинхронно).
-// ШРАМ: старая схема маршрута замещала WAN-дефолт, и после снятия awg0 роутер оставался без пути
-// наружу. `ifup wan` — только при реальном отсутствии дефолта, иначе рвал бы живой WAN на ровном месте.
+function interface_link(name) {
+	return parse_link(parse(sh(sprintf("ubus call network.interface.%s status 2>/dev/null", name))));
+}
+
+function current_uplink() {
+	return pick_uplink(parse(sh("ubus call network.interface dump 2>/dev/null")), tunnel_ifs());
+}
+
+function detect_wan() {
+	let dump = parse(sh("ubus call network.interface dump 2>/dev/null"));
+	if (!dump) {
+		let wan = parse_wan_route(sh("ubus call network.interface.wan status 2>/dev/null"));
+		if (wan) return wan;
+	}
+	let up = pick_uplink(dump, tunnel_ifs());
+	return up ? { wan_if: up.device, wan_gw: up.gateway }
+		: pick_wan_fallback(sh("ip -4 route show default 2>/dev/null"), tunnel_ifs());
+}
+
+function online_via(device) {
+	if (!device) return false;
+	let from = shellquote(device);
+	return trim(sh(sprintf("ping -c 1 -W 3 -I %s 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 3 -I %s 8.8.8.8 >/dev/null 2>&1; echo $?", from, from))) == "0";
+}
+
 function wait_wan_default(tries) {
 	let n = tries ?? 10;
 	for (let i = 0; i <= n; i++) {
@@ -29,4 +44,4 @@ function wait_wan_default(tries) {
 	return false;
 }
 
-export { detect_wan, wait_wan_default };
+export { interface_link, current_uplink, detect_wan, online_via, wait_wan_default };

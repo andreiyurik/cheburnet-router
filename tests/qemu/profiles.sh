@@ -99,7 +99,7 @@ conf 192.0.2.10 "" > "$WORK/a.conf"; conf 192.0.2.11 "" > "$WORK/b.conf"
 vm_scp "$WORK/a.conf" /tmp/a.conf; vm_scp "$WORK/b.conf" /tmp/b.conf
 vm_ssh "ucode -R $E/steps/vpn/apply.uc --no-arm < /tmp/a.conf >/dev/null 2>&1"
 # ubus из-под root на роутере — без ACL; JSON собираем python'ом (переводы строк в конфиге).
-add() { python3 -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"awg_conf":open(sys.argv[2]).read()}))' "$1" "$2" > "$WORK/add.json"
+add() { python3 -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"conf":open(sys.argv[2]).read()}))' "$1" "$2" > "$WORK/add.json"
         vm_scp "$WORK/add.json" /tmp/add.json; vm_ssh "ubus call cheburnet add_profile \"\$(cat /tmp/add.json)\""; }
 add "Германия" "$WORK/a.conf" >/dev/null
 OUT="$(add "Нидерланды" "$WORK/b.conf")"
@@ -137,7 +137,7 @@ if vm_ssh "ping -c 1 -W 3 -I $WAN_IF 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 3 -
     LOG="$(vm_ssh 'logread -e cheburnet-watchdog')"
     echo "$LOG" | sed 's/^/    /'
     echo "$LOG" | grep -q 'пробую «Нидерланды»' || { echo "  ✗ сторож не попробовал следующий сервер"; exit 1; }
-    echo "$LOG" | grep -q '«Нидерланды» тоже не ответил' || { echo "  ✗ нет записи об откате"; exit 1; }
+    echo "$LOG" | grep -q '«Нидерланды» тоже не отвечает' || { echo "  ✗ нет записи, что запасной мёртв"; exit 1; }
     [ "$(vm_ssh 'uci -q get network.awg0_peer.endpoint_host')" = "192.0.2.10" ] \
         || { echo "  ✗ после неудачной автосмены endpoint не прежний"; exit 1; }
     echo "  ✓ попытка + откат, прежний сервер на месте"

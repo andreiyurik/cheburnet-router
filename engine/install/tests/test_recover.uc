@@ -80,4 +80,4 @@ test("recover: замок занят параллельным вызовом —
 	cleanup(sb);
 });
 
-summary();
+exit(summary());

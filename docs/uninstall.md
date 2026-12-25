@@ -31,6 +31,7 @@ ucode -R /usr/share/cheburnet/engine/install/reset.uc
 
 ```sh
 apk del cheburnet
+apk del xray-core hev-socks5-tunnel    # если выбирали VLESS
 apk del sing-box-tiny    # только на старых установках с Full-тиром (VLESS+Reality / Hysteria2, ADR 0010)
 ```
 
@@ -43,6 +44,7 @@ apk del sing-box-tiny    # только на старых установках �
 ```sh
 apk del https-dns-proxy amneziawg-tools kmod-amneziawg
 apk info | grep sing-box     # если ставился Full-тир — увидите sing-box-tiny или sing-box
+apk del xray-core hev-socks5-tunnel    # если выбирали VLESS
 apk del sing-box-tiny        # имя подставьте из вывода выше
 ```
 

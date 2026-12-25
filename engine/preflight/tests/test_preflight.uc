@@ -3,7 +3,7 @@
 
 import { test, eq, ok, deep_eq, summary } from "../../lib/assert.uc";
 import { cmp_version, cidr_overlap, evaluate, render_report,
-         suggest_lan, valid_lan_ip, default_requirements,
+         suggest_lan, valid_lan_ip, lan_move_error, default_requirements,
          soft_failed_ids } from "../preflight.uc";
 
 // Хорошие факты — каждый тест портит одно поле, чтобы проверить ровно его проверку.
@@ -86,6 +86,21 @@ test("evaluate: неустанавливаемая зависимость бло
 	let c = check_by(rep, "deps");
 	ok(!c.ok);
 	ok(index(c.detail, "kmod-amneziawg") >= 0, "недостающий пакет назван");
+});
+test("evaluate: без интернета причина — связь, а не платформа", () => {
+	let f = good_facts(); f.uplink = false; f.deps_installable = {};
+	let c = check_by(evaluate(f, null), "deps");
+	ok(!c.ok);
+	ok(index(c.fix, "у роутера нет интернета") == 0, "названа настоящая причина");
+	ok(index(c.fix, "OpenWrt") < 0, "платформа не обвиняется");
+});
+test("evaluate: связь есть, пакетов нет → текст не утверждает, что интернета нет", () => {
+	let f = good_facts(); f.uplink = true; f.deps_installable = {};
+	ok(index(check_by(evaluate(f, null), "deps").fix, "нет интернета") < 0);
+});
+test("evaluate: без интернета, но пакеты уже стоят → проверка пройдена", () => {
+	let f = good_facts(); f.uplink = false;
+	ok(check_by(evaluate(f, null), "deps").ok);
 });
 test("evaluate: пересечение LAN/WAN блокирует", () => {
 	let f = good_facts(); f.wan_cidr = "192.168.1.0/24";
@@ -211,6 +226,22 @@ test("suggest_lan: первый кандидат вне WAN-подсети, пе
 	// широкий WAN /16 накрывает ВСЕ кандидаты 192.168.X
 	eq(suggest_lan("192.168.0.0/16"), null, "некуда — честный null");
 	eq(suggest_lan("мусор"), "192.168.2.1", "непарсимый WAN → overlap=false → первый кандидат");
+});
+
+test("suggest_lan: нынешний адрес роутера не предлагается", () => {
+	eq(suggest_lan(null, "192.168.2.1/24"), "192.168.3.1");
+	eq(suggest_lan("192.168.3.0/24", "192.168.2.1/24"), "192.168.4.1");
+});
+test("lan_move_error: чужая сеть, тот же адрес и мусор отбиваются, свободный проходит", () => {
+	let lan = "192.168.1.1/24", wan = "192.168.31.50/24";
+	eq(lan_move_error("192.168.2.1", lan, wan), null);
+	eq(lan_move_error("192.168.2.1", lan, null), null, "без интернета менять можно");
+	eq(lan_move_error("192.168.2.1", null, null), null, "свой адрес неизвестен");
+	eq(lan_move_error("192.168.1.254", lan, wan), null, "другой адрес в своей же сети");
+	ok(index(lan_move_error("192.168.31.1", lan, wan), "занят сетью") >= 0);
+	ok(index(lan_move_error("192.168.1.1", lan, wan), "уже этот адрес") >= 0);
+	ok(index(lan_move_error("192.168.2.1'; reboot", lan, wan), "192.168.X.Y") >= 0);
+	ok(index(lan_move_error("192.168.8.1", "192.168.1.1/16", wan), "занят сетью") >= 0, "учтена маска домашней сети");
 });
 
 test("valid_lan_ip: только 192.168.X.Y, октеты в диапазоне, host 1..254", () => {

@@ -56,6 +56,7 @@ SSH_KEY=""
 QPID=""
 FIFO_FD=""
 SSH_OPTS=()
+VM_EXTRA_ARGS=()
 
 # ─── зависимости ─────────────────────────────────────────────────────────────
 vm_require() { command -v "$1" >/dev/null 2>&1 || { echo "✗ нужен $1"; exit 1; }; }
@@ -148,6 +149,8 @@ vm_prepare_image() {
 #
 # Параметр (опционально): дополнительные `-netdev`/`-device` форварды и т.п.
 # По умолчанию — один user-mode netdev с hostfwd ssh+http.
+vm_qemu_args() { VM_EXTRA_ARGS+=("$@"); }
+
 vm_start() {
     local kvm_flags=()
     if [ -w /dev/kvm ]; then
@@ -170,6 +173,7 @@ vm_start() {
         -drive file="$IMG_RAW",format=raw,if=virtio \
         -netdev "user,id=net0,hostfwd=tcp::$SSH_PORT-:22,hostfwd=tcp::$HTTP_PORT-:80" \
         -device virtio-net,netdev=net0 \
+        "${VM_EXTRA_ARGS[@]}" \
         -nographic \
         < "$CMD_FIFO" > "$SERIAL_LOG" 2>&1 &
     QPID=$!

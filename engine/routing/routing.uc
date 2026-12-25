@@ -150,6 +150,8 @@ function render_nft(plan) {
 	return out;
 }
 
+const RULE_PRIORITY = 10000;
+
 // render_iprules(plan) — policy routing: fwmark→table, «резервный DNS по владельцу сокета»→table,
 // default таблицы через WAN (без wan_if — без маршрута). В travel ПУСТО, включая резервный DNS:
 // в поездке мимо туннеля не уходит ничего (fail-closed). Подробно: [[encrypted-dns]].
@@ -157,18 +159,18 @@ function render_iprules(plan) {
 	let o = plan.opts, out = [];
 	if (o.mode == "travel")
 		return out;
-	push(out, sprintf("ip rule add fwmark %s lookup %d", o.mark, o.table));
+	push(out, sprintf("ip rule add fwmark %s lookup %d pref %d", o.mark, o.table, RULE_PRIORITY));
 	if (o.ipv6)
-		push(out, sprintf("ip -6 rule add fwmark %s lookup %d", o.mark, o.table));
+		push(out, sprintf("ip -6 rule add fwmark %s lookup %d pref %d", o.mark, o.table, RULE_PRIORITY));
 	// ИНВАРИАНТ: резервный DoH-экземпляр уводится мимо туннеля ПО ВЛАДЕЛЬЦУ СОКЕТА (uidrange), а
 	// не по метке в nft. Правило по владельцу действует уже при выборе маршрута (connect()),
 	// поэтому сокет берёт WAN'овский src. Пометка в output-хуке для этого НЕ годится: src
 	// выбирается ДО хука, пакет уходит в WAN с адресом туннеля и ответа нет (проверено в QEMU
 	// 2026-08-23). Кто этот пользователь — знает каталог DoH (steps/doh/providers.wan_user).
 	if (o.dns_uid != null) {
-		push(out, sprintf("ip rule add uidrange %d-%d lookup %d", o.dns_uid, o.dns_uid, o.table));
+		push(out, sprintf("ip rule add uidrange %d-%d lookup %d pref %d", o.dns_uid, o.dns_uid, o.table, RULE_PRIORITY));
 		if (o.ipv6)
-			push(out, sprintf("ip -6 rule add uidrange %d-%d lookup %d", o.dns_uid, o.dns_uid, o.table));
+			push(out, sprintf("ip -6 rule add uidrange %d-%d lookup %d pref %d", o.dns_uid, o.dns_uid, o.table, RULE_PRIORITY));
 	}
 	if (o.wan_if) {
 		if (o.wan_gw)

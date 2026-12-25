@@ -61,6 +61,7 @@ let env = sh(
 	"echo \"flash=$( (df -k /overlay 2>/dev/null || df -k /) | awk 'NR>1{for(i=1;i<=NF;i++) " +
 		"if ($i ~ /^[0-9]+$/) {n++; if (n==3) {printf \"%d\", $i/1024; exit}}}' ) МБ свободно\"; " +
 	"echo \"singbox=$(sing-box version 2>/dev/null | head -1)\"; " +
+	"echo \"xray=$(xray version 2>/dev/null | head -1)\"; " +
 	"echo \"cheburnet=$(apk list -I 2>/dev/null | grep -m1 '^cheburnet-' || echo '(пакет не найден)')\"; " +
 	"true"
 );
@@ -70,7 +71,7 @@ let state = sh(
 	sprintf("echo '--- интерфейс %s ---'; ip addr show dev %s 2>&1 | head -6; ", tun_if, tun_if) +
 	"echo '--- AmneziaWG ---'; awg show 2>&1 | head -20; " +
 	"echo '--- сервисы ---'; " +
-	"for s in dnsmasq https-dns-proxy sing-box; do " +
+	"for s in dnsmasq https-dns-proxy sing-box cheburnet-xray; do " +
 	"  printf '%s: ' \"$s\"; /etc/init.d/$s status 2>/dev/null || echo '(нет такого сервиса)'; done; " +
 	"echo '--- маршруты по умолчанию и таблицы ---'; ip -4 route show 2>&1 | head -12; " +
 	"echo '--- правила policy routing ---'; ip -4 rule show 2>&1 | head -12; " +
@@ -88,7 +89,7 @@ let install_log = sh(sprintf("tail -c %d %s 2>/dev/null", INSTALL_LOG_TAIL_BYTES
 // Системный журнал — только строки про наш стек: в общем logread шум забивает сигнал, а читать
 // это человеку.
 let syslog = sh(sprintf(
-	"logread 2>/dev/null | grep -E 'cheburnet|sing-box|dnsmasq|https-dns-proxy|netifd|amneziawg|awg|firewall' " +
+	"logread 2>/dev/null | grep -E 'cheburnet|sing-box|xray|hev-socks5|dnsmasq|https-dns-proxy|netifd|amneziawg|awg|firewall' " +
 	"| tail -%d", SYSLOG_TAIL_LINES));
 
 let cfg_lines = [

@@ -9,11 +9,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   MIN_PASS, SSID_MAX, WIFI_KEY_MIN, WIFI_KEY_MAX,
-  validateSetup, explainFail, STEP_LABELS, installPlan,
+  validateSetup, isSubscription, subscriptionFail, explainFail, STEP_LABELS, installPlan,
   endpoint, tunnelSummary, dnsLabel, hs,
   softRisks, canOverride, SOFT_RISK, FORCED_LABELS,
   heroKind, switchTargets, tunnelRowText,
-  PROTOCOLS, PROTOCOL_ORDER, protocolList, protocolInfo,
+  PROTOCOLS, PROTOCOL_ORDER, protocolList, protocolInfo, confProtocol, componentFail,
   SUPPORT, checkConf,
   moveProfile, lastSwitchText,
 } from './logic.js';
@@ -65,9 +65,9 @@ describe('validateSetup: сайты напрямую', () => {
 // Каталог протоколов — источник соответствия «протокол → поле конфига → ubus-метод» для всего UI.
 // Он обязан совпадать с PROTOCOLS движка: разъезд тут = панель зовёт метод не того протокола.
 describe('каталог протоколов', () => {
-  it('выбирается только AmneziaWG (Full-тир заморожен, ADR 0010)', () => {
-    expect(PROTOCOL_ORDER).toEqual(['awg']);
-    expect(protocolList().map((p) => p.id)).toEqual(['awg']);
+  it('выбираются AmneziaWG и VLESS, по умолчанию — AmneziaWG', () => {
+    expect(PROTOCOL_ORDER).toEqual(['awg', 'vless']);
+    expect(protocolList().map((p) => p.id)).toEqual(['awg', 'vless']);
     expect(protocolInfo('bogus').id).toBe('awg');
   });
 
@@ -79,7 +79,6 @@ describe('каталог протоколов', () => {
       expect(p.legacy).toBe(true);
       expect(p.full).toBe(true);
       expect(p.confKey).toBeUndefined();
-      expect(p.replaceMethod).toBeUndefined();
     }
   });
 
@@ -87,7 +86,6 @@ describe('каталог протоколов', () => {
     const p = PROTOCOLS.awg;
     expect(p.confKey).toBe('awg_conf');
     expect(p.switchMethod).toBe('switch_to_awg');
-    expect(p.replaceMethod).toBe('replace_awg_conf');
   });
 });
 
@@ -122,7 +120,7 @@ describe('validateSetup — конфиг туннеля', () => {
     expect(r.error).toMatch(/загрузите/i);
   });
 
-  it('в args уходит protocol=awg и awg_conf — другого туннеля мастер не ставит', () => {
+  it('в args уходит protocol=awg и awg_conf по умолчанию', () => {
     const r = validateSetup(fields());
     expect(r.args.protocol).toBe('awg');
     expect(r.args.awg_conf).toBe('[Interface]\nPrivateKey = x');
@@ -473,5 +471,67 @@ describe('серверы (профили AWG)', () => {
       .toBe('Переключился сам 5 мин назад: сервер «Германия» не отвечал, подключён «Нидерланды».');
     expect(lastSwitchText({ from: 'A', to: 'B', at: now - 7200, auto: false }, now)).toBe('Подключён «B» 2 ч назад.');
     expect(lastSwitchText({ from: null, to: 'B', at: now, auto: true }, now)).toContain('«прежний»');
+  });
+});
+
+describe('VLESS', () => {
+  const LINK = 'vless://11111111-2222-3333-4444-555555555555@[2001:db8::1]:443?security=tls#Имя';
+
+  it.each([
+    [LINK, 'vless'], ['  VLESS://x@h:1', 'vless'], ['https://sub.example.com', 'vless'],
+    ['[Interface]', 'awg'], ['', 'awg'], [null, 'awg'],
+  ])('confProtocol(%j) → %s', (text, want) => expect(confProtocol(text)).toBe(want));
+
+  it.each([LINK, 'vless://id@host.example.com:443', 'vless://id@h.example.com:443/?type=ws'])('ссылка принята: %s', (text) =>
+    expect(checkConf('vless', text)).toBe(''));
+
+  it.each(['vless://id@host', '[Interface]', `${LINK} ${LINK}`, 'привет'])('отклонено: %s', (text) =>
+    expect(checkConf('vless', text)).toMatch(/vless:\/\//));
+
+  it('установка: свои шаги, только своя ссылка', () => {
+    expect(installPlan({ protocol: 'vless' }).map((s) => s.id)).toEqual(
+      ['preflight', 'xray-download', 'snapshot', 'xray', 'dns', 'doh', 'firewall', 'health-check']);
+    const { args } = validateSetup(fields({ protocol: 'vless', confs: { awg: '[Interface]', vless: ` ${LINK} ` } }));
+    expect(args.vless_link).toBe(LINK);
+    expect(args).not.toHaveProperty('awg_conf');
+  });
+
+  it('сводка показывает адрес, но не идентификатор доступа', () => {
+    expect(tunnelSummary({ protocol: 'vless', vless_link: LINK })).toBe('VLESS → [2001:db8::1]:443');
+  });
+
+  it('причины сбоя: компонент, ссылка, сервер', () => {
+    for (const reason of ['component:ram', 'component:space', 'component:download'])
+      expect(explainFail(reason, 'vless').error).toBe(componentFail(reason));
+    expect(componentFail('health')).toBe('');
+    expect(componentFail(undefined)).toBe('');
+    expect(explainFail('step:xray', 'vless').error).toMatch(/Ссылка VLESS/);
+    expect(JSON.stringify(explainFail('health:tunnel:process', 'vless'))).not.toMatch(/\.conf/);
+    expect(explainFail('health:dns', 'vless').error).toMatch(/DNS/);
+  });
+});
+
+describe('подписка', () => {
+  const base = { protocol: 'vless', rootPass: 'router-pass', rootPass2: 'router-pass', showWifi: false, domainsText: '', token: 'T' };
+  const url = 'https://sub.example.com/x';
+  it('узнаётся по https и требует выбранный сервер', () => {
+    expect(isSubscription(` ${url}\n`)).toBe(true);
+    for (const text of ['http://a/x', 'vless://a@b:1', 'https://a b', '', null]) expect(isSubscription(text)).toBe(false);
+    expect(validateSetup({ ...base, confs: { vless: url } }).field).toBe('conf');
+    expect(validateSetup({ ...base, confs: { vless: url }, server: 'NL' }).args).toMatchObject({ vless_link: url, server: 'NL' });
+    expect(tunnelSummary({ protocol: 'vless', vless_link: url, server: 'NL' })).toBe('VLESS → NL');
+  });
+  it('для ссылки одного сервера и для AmneziaWG выбор не уходит', () => {
+    expect(validateSetup({ ...base, confs: { vless: 'vless://id@h.example:443' }, server: 'NL' }).args).not.toHaveProperty('server');
+    expect(validateSetup({ ...base, protocol: 'awg', confs: { awg: url } }).field).toBe('conf');
+  });
+  it('в поле одного сервера подсказывает, куда её вставить', () => {
+    expect(checkConf('vless', url)).toMatch(/Добавить сервер/);
+    expect(checkConf('vless', '')).toBe('Вставьте ссылку VLESS.');
+  });
+  it('причина отказа', () => {
+    expect(subscriptionFail('subscription:нет ответа\n')).toBe('нет ответа');
+    expect(subscriptionFail('health')).toBe('');
+    expect(subscriptionFail(undefined)).toBe('');
   });
 });

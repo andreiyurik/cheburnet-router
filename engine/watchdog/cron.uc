@@ -10,8 +10,7 @@ import { sh } from "../lib/proc.uc";
 // путь репозитория (при запуске из dev-дерева) там ничего не значит. ENGINE_DIR — для тестов.
 const ENGINE = getenv("ENGINE_DIR") ?? "/usr/share/cheburnet/engine";
 const CRONTAB = getenv("CRONTAB_FILE") ?? "/etc/crontabs/root";
-// Раз в 5 минут: проверка — несколько форков, а дом без интернета ждёт починки минуты, не часы.
-const LINE = sprintf("*/5 * * * * ucode -R %s/watchdog/tick.uc >/dev/null 2>&1", ENGINE);
+const LINE = sprintf("* * * * * ucode -R %s/watchdog/tick.uc --cron >/dev/null 2>&1", ENGINE);
 const MARKER = "watchdog/tick.uc"; // по нему находим СВОЮ строку, не трогая чужие задания
 
 let remove = (length(ARGV) > 0 && ARGV[0] == "--remove");
@@ -26,7 +25,7 @@ for (let i = 0; i < length(cur); i++) {
 	if (index(cur[i], MARKER) >= 0) has_marker = true;
 }
 if ((remove && !has_marker) || (!remove && has_line)) {
-	printf("watchdog: cron-запись уже %s\n", remove ? "снята" : "на месте (*/5)");
+	printf("watchdog: cron-запись уже %s\n", remove ? "снята" : "на месте (раз в минуту)");
 	exit(0);
 }
 
@@ -43,4 +42,4 @@ if (!remove)
 sh("/etc/init.d/cron enable >/dev/null 2>&1");
 sh("/etc/init.d/cron restart >/dev/null 2>&1");
 
-printf("watchdog: cron-запись %s\n", remove ? "снята" : "на месте (*/5)");
+printf("watchdog: cron-запись %s\n", remove ? "снята" : "на месте (раз в минуту)");

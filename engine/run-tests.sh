@@ -9,6 +9,11 @@
 
 set -eu
 
+if [ -f /etc/openwrt_release ]; then
+	echo "✗ Это OpenWrt. Тесты движка запускают на компьютере: здесь они изменят настройки firewall, DNS и cron самого роутера." >&2
+	exit 1
+fi
+
 REPO=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$REPO"
 

@@ -88,7 +88,7 @@ test("nft_teardown удаляет обе цепочки и оба сета (не
 // --- ip rule/route teardown+setup ---
 test("ip setup из routing + teardown снимает правило и чистит таблицу", () => {
 	let p = build_firewall_plan(rp(null), null);
-	ok(has(p.ip_setup, "ip rule add fwmark 0x1 lookup 100"));
+	ok(has(p.ip_setup, "ip rule add fwmark 0x1 lookup 100 pref 10000"));
 	ok(has(p.ip_setup, "ip route add default dev eth0 table 100"));
 	ok(has(p.ip_teardown, "ip rule del fwmark 0x1 lookup 100"));
 	ok(has(p.ip_teardown, "ip route flush table 100"));
@@ -107,7 +107,7 @@ test("ipv6: добавляются v6 сет и правило пометки; k
 	ok(index(p.nft_file, "set direct6 { type ipv6_addr; flags interval; }") >= 0);
 	ok(index(p.nft_file, "ip6 daddr @direct6 meta mark set 0x1") >= 0);
 	eq(length(p.killswitch), 1, "kill-switch — одно inet-правило на оба семейства");
-	ok(has(p.ip_setup, "ip -6 rule add fwmark 0x1 lookup 100"));
+	ok(has(p.ip_setup, "ip -6 rule add fwmark 0x1 lookup 100 pref 10000"));
 });
 
 // --- killswitch=false отключает ks (но пометка/маршрутизация остаются) ---
@@ -153,9 +153,9 @@ test("build_firewall_plan: NAT включён по умолчанию, выкл�
 // РЕГРЕССИЯ живого прогона (2026-08-01): nft-часть переживала ребут файлом в /etc/nftables.d/, а
 // `ip rule fwmark → table` и таблица direct — нет. Итог: панель зелёная, туннель поднят, наборы
 // наполняются, а direct-домены идут В ТУННЕЛЬ, потому что направлять их стало нечем.
-test("render_hotplug: реагирует на ifup и гейтит по ФАКТУ отсутствия правил", () => {
+test("render_hotplug: реагирует на подъём и пропажу канала и гейтит по ФАКТУ отсутствия правил", () => {
 	let h = render_hotplug(100);
-	ok(index(h, '[ "$ACTION" = "ifup" ] || exit 0') >= 0, "прочие события игнорируются");
+	ok(index(h, 'case "$ACTION" in ifup|ifdown) ;; *) exit 0 ;; esac') >= 0, "прочие события игнорируются");
 	// Фильтра по имени интерфейса быть НЕ должно: имя WAN-логики бывает не «wan» (wwan, wan_4),
 	// и там хук молча не срабатывал бы. Вместо имени — дешёвая проверка наличия правила.
 	ok(index(h, '"$INTERFACE"') < 0, "не завязываемся на имя интерфейса");

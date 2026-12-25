@@ -13,7 +13,7 @@ test("default_provider — валидный id из каталога", () => {
 
 test("provider_ids — ожидаемый набор", () => {
 	deep_eq(provider_ids(),
-		[ "adguard", "adguard-family", "cleanbrowsing-family", "quad9", "cloudflare" ]);
+		[ "adguard", "adguard-family", "cleanbrowsing-family", "quad9", "cloudflare", "alidns", "dnspod" ]);
 });
 
 test("resolvers_for — ДВА экземпляра: основной 5053 и резервный 5054, оба одного провайдера", () => {

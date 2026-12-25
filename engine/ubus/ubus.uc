@@ -11,6 +11,17 @@ const PROVIDER_IDS = provider_ids();
 import { protocol_ids } from "../install/install.uc";
 const PROTOCOL_IDS = protocol_ids();
 
+import { bands, securities } from "../steps/uplink/uplink.uc";
+const JOIN_ARGS = [
+	{ name: "ssid",     type: "string", required: true, maxlen: 32 },
+	{ name: "band",     type: "string", required: true, enum: bands() },
+	{ name: "security", type: "string", required: true, enum: securities() },
+	{ name: "key",      type: "string", minlen: 8, maxlen: 63 },
+	{ name: "lan_ip",   type: "string", maxlen: 15 },
+];
+const SUBSCRIPTION_ARG = { name: "url", type: "string", required: true, maxlen: 2048 };
+const TOKEN_ARG = { name: "token", type: "string", required: true };
+
 // Реестр методов RPC. Один метод = одна запись (порядок стабилен → стабильны list/ACL).
 //   args  — { name, type, required?, enum?, minlen?, maxlen?, keys? }; type ∈ string|array|object|bool.
 //           keys (для object) — { ключ: [enum] }: другие ключи и значения вне enum отвергаются.
@@ -21,19 +32,29 @@ const PROTOCOL_IDS = protocol_ids();
 const REGISTRY = [
 	{ name: "preflight", access: "read",  auth: "anon",  token: false, args: [] },
 	{ name: "status",    access: "read",  auth: "anon",  token: false, args: [] },
-	// apply_lan_ip — anon+токен (как install): пароля root ещё нет, install-токен — единственный
-	// идентификатор владельца. Деструктивно (рвёт LAN-соединения) → строгая валидация ip импурно.
 	{ name: "check_lan_conflict", access: "read", auth: "anon", token: false, args: [] },
 	{ name: "apply_lan_ip", access: "write", auth: "anon", token: true, args: [
 		{ name: "ip",    type: "string", required: true },
 		{ name: "token", type: "string", required: true },
 	] },
+	{ name: "setup_subscription", access: "write", auth: "anon", token: true, args: [ SUBSCRIPTION_ARG, TOKEN_ARG ] },
+	{ name: "set_subscription", access: "write", auth: "admin", token: false, args: [ SUBSCRIPTION_ARG ] },
+	{ name: "refresh_subscription", access: "write", auth: "admin", token: false, args: [] },
+	{ name: "delete_subscription", access: "write", auth: "admin", token: false, args: [] },
+	{ name: "set_lan_ip", access: "write", auth: "admin", token: false, args: [
+		{ name: "ip", type: "string", required: true, maxlen: 15 },
+	] },
+	{ name: "setup_scan", access: "write", auth: "anon", token: true, args: [ TOKEN_ARG ] },
+	{ name: "setup_join", access: "write", auth: "anon", token: true, args: [ ...JOIN_ARGS, TOKEN_ARG ] },
+	{ name: "uplink_scan",  access: "write", auth: "admin", token: false, args: [] },
+	{ name: "uplink_join",  access: "write", auth: "admin", token: false, args: JOIN_ARGS },
+	{ name: "uplink_leave", access: "write", auth: "admin", token: false, args: [] },
 	{ name: "install_progress", access: "read", auth: "anon", token: false, args: [] },
 	{ name: "install",   access: "write", auth: "anon",  token: true, args: [
-		// protocol: только awg (Full-тир заморожен, ADR 0010); конфиг необязателен здесь —
-		// туннель-шаг валидирует вход сам, fail-safe при отсутствии.
 		{ name: "protocol",       type: "string", enum: PROTOCOL_IDS },
 		{ name: "awg_conf",       type: "string" }, // AmneziaWG .conf, секрет → payload 600
+		{ name: "vless_link",     type: "string" },
+		{ name: "server",         type: "string", maxlen: 64 },
 		{ name: "root_password", type: "string", required: true, minlen: 8 }, // секрет → payload 600
 		// Wi-Fi необязателен: wired-only роутеры ставятся без него (UI спрашивает поля только
 		// при status.wireless_present; шаг wifi — no-op без них).
@@ -81,15 +102,15 @@ const REGISTRY = [
 	{ name: "switch_to_awg", access: "write", auth: "admin", token: false, args: [
 		{ name: "awg_conf", type: "string", required: true },
 	] },
-	{ name: "replace_awg_conf", access: "write", auth: "admin", token: false, args: [
-		{ name: "awg_conf", type: "string", required: true },
+	{ name: "replace_conf", access: "write", auth: "admin", token: false, args: [
+		{ name: "conf", type: "string", required: true },
 	] },
 	// Профили AWG-серверов («страны», engine/profiles). id сверяет импурный слой со списком (p<N>
 	// из счётчика) — в путь файла ввод не попадает. Применение — фоном через replace_vpn.uc (автооткат).
 	{ name: "list_profiles", access: "read", auth: "admin", token: false, args: [] },
 	{ name: "add_profile", access: "write", auth: "admin", token: false, args: [
 		{ name: "name",     type: "string", required: true, maxlen: 64 },
-		{ name: "awg_conf", type: "string", required: true },
+		{ name: "conf", type: "string", required: true },
 	] },
 	{ name: "rename_profile", access: "write", auth: "admin", token: false, args: [
 		{ name: "id",   type: "string", required: true },
@@ -97,8 +118,8 @@ const REGISTRY = [
 	] },
 	// У активного профиля новый .conf применяется с автооткатом (фон), у остальных — просто сохраняется.
 	{ name: "update_profile_conf", access: "write", auth: "admin", token: false, args: [
-		{ name: "id",       type: "string", required: true },
-		{ name: "awg_conf", type: "string", required: true },
+		{ name: "id",   type: "string", required: true },
+		{ name: "conf", type: "string", required: true },
 	] },
 	{ name: "delete_profile", access: "write", auth: "admin", token: false, args: [
 		{ name: "id", type: "string", required: true },
@@ -109,6 +130,12 @@ const REGISTRY = [
 	] },
 	{ name: "activate_profile", access: "write", auth: "admin", token: false, args: [
 		{ name: "id", type: "string", required: true },
+	] },
+	{ name: "check_profile", access: "write", auth: "admin", token: false, args: [
+		{ name: "id", type: "string", required: true, maxlen: 8 },
+	] },
+	{ name: "set_open_fallback", access: "write", auth: "admin", token: false, args: [
+		{ name: "enabled", type: "bool", required: true },
 	] },
 	{ name: "set_failover", access: "write", auth: "admin", token: false, args: [
 		{ name: "enabled", type: "bool", required: true },

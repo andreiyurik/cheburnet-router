@@ -80,4 +80,17 @@ test("одинарная кавычка в SSID/ключе экранирует�
 	eq(p.setup[2], "set wireless.r0.key='pa'\\''ss1234'", "ключ: ' → '\\''");
 });
 
+test("раздача на радио, занятом приёмом, настраивается, но не включается", () => {
+	let p = build_wifi_plan([ "default_radio0", "default_radio1" ], { ssid: "Home", key: "password123", parked: [ "default_radio1" ] });
+	ok(index(p.setup, "set wireless.default_radio0.disabled='0'") >= 0);
+	ok(index(p.setup, "set wireless.default_radio1.disabled='1'") >= 0);
+	ok(index(p.setup, "set wireless.default_radio1.cheburnet_parked='1'") >= 0);
+	ok(index(p.setup, "set wireless.default_radio1.ssid='Home'") >= 0, "после отключения приёма точка вернётся с верным именем");
+});
+
+test("validate_wifi: перенос строки не проходит в uci batch", () => {
+	ok(!validate_wifi("Home\nset x.y=z", "password123").ok);
+	ok(!validate_wifi("Home", "password\n123").ok);
+});
+
 exit(summary());

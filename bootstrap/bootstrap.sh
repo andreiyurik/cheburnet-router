@@ -85,7 +85,7 @@ command -v apk >/dev/null 2>&1 \
 if ! command -v curl >/dev/null 2>&1; then
     log "ставлю curl — им скачиваются файлы с GitHub"
     retry 3 3 curl_install \
-        || die "не установить curl из репозитория OpenWrt. Частая причина: у самого РОУТЕРА нет интернета — проверьте, что кабель провайдера в порту WAN. Если интернет есть — см. docs/install-blocked.md"
+        || die "не установить curl из репозитория OpenWrt. Частая причина: у самого РОУТЕРА нет интернета — проверьте, что кабель провайдера в порту WAN, или подключите роутер к Wi-Fi (docs/internet.md). Если интернет есть — см. docs/install-blocked.md"
 fi
 
 # --- 1. Скачать ВСЁ до установки чего-либо: fail-closed, без половинчатой установки ---------------
@@ -135,6 +135,24 @@ retry 4 3 apk update || die "apk update не прошёл — недоступн
 # Зависимости (dnsmasq-full, https-dns-proxy, …) apk берёт из штатного подписанного feed OpenWrt;
 # kmod-amneziawg уже стоит (шаг 2). retry: apk add тоже качает зависимости с того же зеркала.
 retry 3 3 apk add --allow-untrusted "$WORK/cheburnet.apk" || die "apk add cheburnet не прошёл (зависимости?)"
+
+USB_BUS="${USB_BUS:-/sys/bus/usb/devices}"
+free_kb() { df -Pk "${ROOT_DIR:-/overlay}" 2>/dev/null | awk 'NR==2{print $4}'; }
+if [ -d "$USB_BUS/usb1" ]; then
+    log "есть USB-порт: ставлю драйверы для телефона в режиме модема"
+    apk add kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm >/dev/null 2>&1 \
+        || log "драйверы Android не встали: интернет от телефона по USB работать не будет, остальное работает"
+    if [ "$(free_kb || echo 0)" -ge 20480 ] 2>/dev/null; then
+        if apk add kmod-usb-net-ipheth usbmuxd >/dev/null 2>&1; then
+            /etc/init.d/usbmuxd enable >/dev/null 2>&1 || true
+            /etc/init.d/usbmuxd start >/dev/null 2>&1 || true
+        else
+            log "драйверы iPhone не встали: iPhone по USB работать не будет, остальное работает"
+        fi
+    else
+        log "мало места для драйверов iPhone: Android по USB работает, iPhone нет"
+    fi
+fi
 
 # --- 4. Куда идти дальше. LAN-IP определяем динамически — не хардкодим подсеть (урок v1) ----------
 LAN_IP="$(uci -q get network.lan.ipaddr || echo 192.168.1.1)"

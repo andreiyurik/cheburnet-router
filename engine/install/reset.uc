@@ -9,6 +9,8 @@ import { sh, run_stdin, uci_batch } from "../lib/proc.uc";
 import { owned_sections } from "../steps/vpn/vpn.uc";
 import { owned_sections as dns_owned_sections } from "../steps/dns/dns.uc";
 import { listen_prefix } from "../steps/doh/doh.uc";
+import { owned_sections as xray_sections } from "../steps/xray/xray.uc";
+import { configured as xray_configured, teardown as xray_teardown } from "../steps/xray/runtime.uc";
 import { config_path as sb_config, service_name as sb_service,
          network_sections as sb_net_sections } from "../steps/singbox/singbox.uc";
 
@@ -33,7 +35,8 @@ run_stdin(sprintf("ucode -R %s/steps/firewall/apply.uc --teardown", ENGINE),
 // (owned_sections/listen_prefix), переименование в шаге подхватывается тут без дрейфа.
 // Снимаем секции обоих туннелей независимо от активного протокола — reset чистит всё наше.
 print("reset: убираю туннель из network\n");
-let net = owned_sections(null);
+if (xray_configured()) xray_teardown();
+let net = [ ...owned_sections(null), ...xray_sections() ];
 for (let i = 0; i < length(sb_net_sections(null)); i++)
 	push(net, sb_net_sections(null)[i]);
 let nops = [];
@@ -63,7 +66,7 @@ uci_batch(ops, "dhcp");
 
 // https-dns-proxy: стоп + снести все секции (наш шаг и так владел конфигом целиком).
 print("reset: убираю https-dns-proxy\n");
-sh("/etc/init.d/https-dns-proxy stop >/dev/null 2>&1");
+sh("/etc/init.d/https-dns-proxy stop >/dev/null 2>&1; /etc/init.d/https-dns-proxy disable >/dev/null 2>&1");
 let hdp = trim(sh("uci -q show https-dns-proxy 2>/dev/null | awk -F'[.=]' '/^https-dns-proxy\\.[^.=]+=/{print $2}' | sort -u"));
 let hsects = length(hdp) > 0 ? split(hdp, /\n+/) : [];
 let hops = [];

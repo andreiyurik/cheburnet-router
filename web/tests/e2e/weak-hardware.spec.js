@@ -77,3 +77,19 @@ test('годное железо: ни галочки, ни красной кно
   await expect(page.getByRole('button', { name: 'Всё равно установить' })).toHaveCount(0);
   await expect(page.getByRole('checkbox')).toHaveCount(0);
 });
+
+test('пояснение значков: только те, что есть в списке', async ({ page, router }) => {
+  const legend = page.locator('[data-slot=check-legend]');
+  await router.set({ uplink: { active: null, can_wifi: true, wifi: null } });
+  await page.goto('/cheburnet/');
+  await expect(legend).toContainText('обязательное');
+  await expect(legend).not.toContainText('железо');
+  await router.set({ hw: 'weak' });
+  await page.reload();
+  await expect(legend).toContainText('железо впритык');
+  await expect(legend).not.toContainText('обязательное');
+  await router.set({ hw: 'unsupported' });
+  await page.reload();
+  await expect(legend).toContainText('обязательное');
+  await expect(legend).toContainText('железо впритык');
+});

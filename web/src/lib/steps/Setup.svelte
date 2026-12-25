@@ -1,8 +1,8 @@
 <script>
   // Props: onSubmit(args для install) / onBack; wirelessPresent (false → без Wi-Fi, null → необязателен);
   // initial («Назад» не теряет введённое); dnsProviders/dnsProviderDefault (каталог из status);
-  // acceptRisk (soft-провалы preflight приняты — флаг едет в install). Туннель — только AmneziaWG (ADR 0010).
-  import { MIN_PASS, SSID_MAX, WIFI_KEY_MIN, validateSetup, checkConf, PROTOCOLS } from '../logic.js';
+  // acceptRisk (soft-провалы preflight приняты — флаг едет в install); vlessFit — хватает ли роутеру ресурсов на VLESS.
+  import { MIN_PASS, SSID_MAX, WIFI_KEY_MIN, validateSetup, checkConf, protocolList, protocolInfo, isSubscription, VLESS_BLOCKERS } from '../logic.js';
   import { parseDomainText, displayDomain, isZone } from '../domains.js';
   import * as Card from '$lib/components/ui/card/index.js';
   import * as Alert from '$lib/components/ui/alert/index.js';
@@ -10,6 +10,7 @@
   import Input from '$lib/components/ui/input/input.svelte';
   import Textarea from '$lib/components/ui/textarea/textarea.svelte';
   import NativeSelect from '$lib/components/ui/native-select/native-select.svelte';
+  import RadioCard from '$lib/components/ui/radio-card/radio-card.svelte';
   import Field from '$lib/components/Field.svelte';
   import ConfCheck from '$lib/components/ConfCheck.svelte';
   import DetailsGroup from '$lib/components/DetailsGroup.svelte';
@@ -24,7 +25,7 @@
   import Filter from '@lucide/svelte/icons/filter';
   import Check from '@lucide/svelte/icons/check';
 
-  let { onSubmit, onBack, wirelessPresent = null, dnsProviders = [], dnsProviderDefault = '', acceptRisk = false, urlToken = '', initial = null } = $props();
+  let { onSubmit, onBack, wirelessPresent = null, dnsProviders = [], dnsProviderDefault = '', acceptRisk = false, vlessFit = null, urlToken = '', initial = null } = $props();
 
   // Показываем Wi-Fi везде, кроме точно-нет-радио. Обязателен только при точно-есть-радио.
   const showWifi = $derived(wirelessPresent !== false);
@@ -33,7 +34,20 @@
   // Посев из initial намеренно одноразовый: «Назад» с подтверждения пересоздаёт компонент,
   // и поля должны вернуть ранее введённое, а не следить за пропом.
   // svelte-ignore state_referenced_locally
-  let confs = $state({ awg: initial?.awg_conf ?? '' });
+  let confs = $state({ awg: initial?.awg_conf ?? '', vless: initial?.vless_link ?? '' });
+  // svelte-ignore state_referenced_locally
+  let protocol = $state(initial?.protocol ?? 'awg');
+  const vlessBlocked = $derived(vlessFit?.ok === false ? (VLESS_BLOCKERS[vlessFit.reason] ?? VLESS_BLOCKERS.space) : '');
+  // svelte-ignore state_referenced_locally
+  let server = $state(initial?.server ?? '');
+  $effect(() => {
+    if (!confs.vless.trim()) server = '';
+  });
+  const subscribed = $derived(protocol === 'vless' && isSubscription(confs.vless));
+  const PITCH = {
+    awg: 'Быстрее и легче для роутера. Начните с него.',
+    vless: 'Выглядит как обычный сайт. Для сетей, где AmneziaWG не подключается.',
+  };
   // svelte-ignore state_referenced_locally
   let rootPass = $state(initial?.root_password ?? '');
   // svelte-ignore state_referenced_locally
@@ -72,7 +86,7 @@
   );
   const wifiKeyShort = $derived(wifiKeyLeft && wifiKey.length > 0 && wifiKey.length < WIFI_KEY_MIN);
 
-  const active = PROTOCOLS.awg;
+  const active = $derived(protocolInfo(protocol));
 
   // Живые проверки снимают подсветку прошлого сабмита, как только поле исправлено, — иначе
   // зелёная галка ConfCheck соседствует с красной рамкой.
@@ -98,7 +112,9 @@
     error = '';
     errorField = '';
     const r = validateSetup({
+      protocol,
       confs,
+      server,
       rootPass, rootPass2, showWifi, wifiRequired, ssid, wifiKey,
       dnsProvider, domainsText, token, acceptRisk,
     });
@@ -116,7 +132,7 @@
 <Card.Root>
   <Card.Header>
     <Card.Title>Настройка</Card.Title>
-    <Card.Description>Три вещи: VPN-конфиг, пароль роутера и Wi-Fi. Остальное уже настроено за вас.</Card.Description>
+    <Card.Description>Три вещи: подключение к VPN, пароль роутера и Wi-Fi. Остальное уже настроено за вас.</Card.Description>
   </Card.Header>
 
   {#if acceptRisk}
@@ -134,21 +150,35 @@
   <F.Group>
     <F.Set>
       <F.Legend class="flex items-center gap-2"><KeyRound class="size-4 text-primary" aria-hidden="true" />Подключение к VPN</F.Legend>
-      <Field label={active.confLabel} bind:el={fieldEls.conf}>
+      <div role="radiogroup" aria-label="Протокол" class="flex flex-col gap-3">
+        {#each protocolList() as p (p.id)}
+          {@const blocked = p.id === 'vless' && vlessBlocked}
+          <RadioCard inset bind:group={protocol} value={p.id} disabled={!!blocked}>
+            <strong class="block">{p.name}</strong>
+            <span class="text-sm">{blocked || PITCH[p.id]}</span>
+          </RadioCard>
+        {/each}
+      </div>
+      <Field label={active.setupLabel ?? active.confLabel} bind:el={fieldEls.conf}>
         <Textarea
           bind:value={confs[active.id]}
           class="font-mono"
-          rows={active.file ? 6 : 5}
-          placeholder={active.placeholder}
+          rows={active.file ? 6 : 4}
+          placeholder={active.setupLabel ? 'https://… или vless://…' : active.placeholder}
           aria-invalid={errorField === 'conf'}
         />
-        <ConfCheck id={active.id} text={confs[active.id]} hint={active.confHint} />
+        {#if !subscribed}<ConfCheck id={active.id} text={confs[active.id]} hint={active.confHint} />{/if}
         {#if !(confs[active.id] ?? '').trim()}
           <F.Description>Нет ни подписки, ни сервера?
             <a href="https://github.com/andreiyurik/cheburnet-router#что-нужно-и-сколько-стоит"
               target="_blank" rel="noreferrer">Как получить — за 10–15 минут</a></F.Description>
         {/if}
       </Field>
+      {#if subscribed}
+        {#await import('../components/SubscriptionPicker.svelte') then { default: SubscriptionPicker }}
+          <SubscriptionPicker url={confs.vless.trim()} {token} bind:server />
+        {/await}
+      {/if}
       {#if active.file}
         <FileButton accept=".conf,text/plain" onchange={onFile}>Загрузить файл .conf</FileButton>
       {/if}

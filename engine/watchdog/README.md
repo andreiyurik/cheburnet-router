@@ -5,7 +5,7 @@
 смениться. Сторож — один cron-тик раз в 5 минут.
 
 ```
-cron */5 → tick.uc → invariants/gather + evaluate → watchdog.decide → одна починка → лог аномалий
+cron, раз в минуту (полная проверка раз в 5) → tick.uc → invariants/gather + evaluate → watchdog.decide → одна починка → лог аномалий
 ```
 
 ## Три правила, на которых он стоит

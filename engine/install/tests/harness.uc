@@ -91,10 +91,12 @@ function mk_sandbox() {
 	write_stub(sb.bin, "ip",
 		'case "$*" in\n' +
 		'  *"route show default"*) cat "$FAKE_DIR/route_default.out" 2>/dev/null ;;\n' +
+		'  *"link show dev xtun0"*) cat "$FAKE_DIR/xtun.out" 2>/dev/null ;;\n' +
 		'  *"route get"*) cat "$FAKE_DIR/route_get.out" 2>/dev/null ;;\n' +
 		'esac\nexit 0');
-	for (let name in ["nft", "ifup", "ifdown", "wifi", "passwd", "logger"])
+	for (let name in ["nft", "ifup", "ifdown", "wifi", "passwd", "logger", "modprobe"])
 		write_stub(sb.bin, name, "exit 0");
+	write_stub(sb.bin, "curl", 'case "$*" in *socks5h*) n=probe ;; *) n=online ;; esac\nexit "$(cat "$FAKE_DIR/$n.rc" 2>/dev/null || echo 1)"');
 	// sleep: мгновенный — health-циклы (15×2с) и ретраи не тянут время теста.
 	writefile(sb.bin + "/sleep", "#!/bin/sh\nexit 0\n");
 	sh(sprintf("chmod +x %s", shq(sb.bin + "/sleep")));
@@ -106,10 +108,18 @@ function with_singbox(sb) {
 	write_stub(sb.bin, "sing-box", "exit 0");
 }
 
+function with_xray(sb) {
+	write_stub(sb.bin, "xray", 'exit "$(cat "$FAKE_DIR/xray_test.rc" 2>/dev/null || echo 0)"');
+	write_stub(sb.bin, "hev-socks5-tunnel", "exit 0");
+	write_stub(sb.bin, "cheburnet-xray", "exit 0");
+	writefile(sb.fake + "/pgrep.rc", "0");
+	writefile(sb.fake + "/xtun.out", "9: xtun0: <POINTOPOINT,UP,LOWER_UP> mtu 8500 state UNKNOWN\n");
+}
+
 function env_prefix(sb) {
 	return sprintf(
 		"PATH=%s:$PATH INITD_DIR=%s CALLS=%s FAKE_DIR=%s UCI_CONFIG_DIR=%s SNAPSHOT_DIR=%s " +
-		"ETC_CHEBURNET=%s SB_CONFIG=%s STATE_FILE=%s REASON_FILE=%s SB_SLEEP=0 SB_RETRIES=2 " +
+		"XRAY_PAUSE=0 ETC_CHEBURNET=%s SB_CONFIG=%s STATE_FILE=%s REASON_FILE=%s SB_SLEEP=0 SB_RETRIES=2 " +
 		// Без override cron.uc правил бы /etc/crontabs/root ХОСТА (а CI ходит под root).
 		"CRONTAB_FILE=%s " +
 		// Артефакты, которые шаг firewall пишет в /etc: в sandbox таких каталогов нет.
@@ -146,4 +156,4 @@ function cleanup(sb) {
 	sh(sprintf("rm -rf %s", shq(sb.root)));
 }
 
-export { mk_sandbox, with_singbox, run_uc, calls, reset_calls, cleanup, write_stub, shq, ENGINE };
+export { mk_sandbox, with_singbox, with_xray, run_uc, calls, reset_calls, cleanup, write_stub, shq, ENGINE };

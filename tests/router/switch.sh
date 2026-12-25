@@ -4,7 +4,7 @@
 #
 #     R_HOST=192.168.1.1 bash tests/router/switch.sh
 #
-# Зовёт ТЕ ЖЕ методы, что кнопки панели (switch_to_awg / replace_awg_conf): внутри снапшот →
+# Зовёт ТЕ ЖЕ методы, что кнопки панели (switch_to_awg / replace_conf): внутри снапшот →
 # применить → рукопожатие → commit или АВТООТКАТ, поэтому неудачная смена обязана вернуть прежний
 # рабочий туннель — это и проверяется прогоном.
 
@@ -29,7 +29,7 @@ r_record "SWITCH from=${prev:-?} to=$PROTO"
 # отдельный метод (switch_to_* честно отказывает: «меняйте сервер через замену конфига»).
 want="$PROTO"
 if [ "$prev" = "$want" ]; then
-    METHOD="replace_${want}_conf"
+    METHOD="replace_conf"; FIELD="conf"
     printf '  протокол уже активен → замена сервера (%s)\n' "$METHOD"
 fi
 

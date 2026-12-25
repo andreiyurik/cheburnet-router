@@ -26,8 +26,8 @@ vendored `awg-openwrt` (сам подбирает arch/ядро), остальн
 1. **Минимум поддержки — главный критерий.** Соло, в свободное время. Каждое решение
    оценивается вопросом «сколько времени это будет отнимать потом».
 2. **Образовательность.** Никаких чёрных ящиков: ученик видит каждый шаг маршрутизации.
-   Поэтому примитивы ядра вместо sing-box. (Опциональный Full-тир на sing-box был и заморожен —
-   [ADR 0010](kb/decisions/0010-freeze-full-tier.md).)
+   Поэтому примитивы ядра вместо sing-box. (VLESS — второй протокол по выбору: Xray даёт только
+   транспорт, маршрутизация остаётся в ядре — [ADR 0011](kb/decisions/0011-vless-xray.md).)
 3. **Простота = надёжность.** Надёжным можно сделать только то, что держишь в голове
    целиком. Никаких generic-абстракций, которые прячут баги.
 4. **Fail-safe by design.** Дефолт — туннель; исключения (direct-список) — напрямую.
@@ -58,7 +58,7 @@ flowchart TB
 
         subgraph L2["2️⃣ Движок cheburnet (ucode)"]
             preflight[Preflight-гейткипер<br/>arch / RAM / флеш / версия / зависимости]
-            steps[Идемпотентные шаги<br/>vpn · dns · doh · wifi · firewall]
+            steps[Идемпотентные шаги<br/>vpn или xray · dns · doh · wifi · firewall]
             rollback[Snapshot UCI + точечный rollback<br/>+ teardown «грязных» шагов]
             install[Оркестратор install<br/>preflight → snapshot → шаги → health → commit/rollback]
         end

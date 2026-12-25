@@ -7,7 +7,9 @@ import { sh } from "../lib/proc.uc";
 import { default_opts } from "../routing/routing.uc";
 import { chain_names } from "../steps/firewall/firewall.uc";
 import { wan_user, resolvers_for } from "../steps/doh/providers.uc";
-import { tunnel_info, tunnel_ifs, default_protocol, tunnel_health, uses_singbox } from "../install/install.uc";
+import { TUNNEL_TABLE } from "../steps/xray/xray.uc";
+import { probe_and_remember } from "../steps/xray/runtime.uc";
+import { tunnel_info, tunnel_ifs, default_protocol, tunnel_health, uses_singbox, uses_xray } from "../install/install.uc";
 import { detect_wan } from "../lib/wan.uc";
 
 const ETC = getenv("ETC_CHEBURNET") ?? "/etc/cheburnet";
@@ -35,7 +37,10 @@ let dns_uid = match(uid_raw, /^[0-9]+$/) ? int(uid_raw) : null;
 // есть ли смысл перезапускать основной DoH (на мёртвом туннеле он упадёт снова).
 let tif = ro.tunnel_if ?? tunnel_info(protocol).tunnel_if;
 let hs = trim(sh(sprintf("awg show %s latest-handshakes 2>/dev/null | awk 'NR==1{print $2}'", tif)));
+let through_xray = uses_xray(protocol), xray = through_xray && saved ? probe_and_remember() : null;
 let tunnel_alive = tunnel_health(protocol, {
+	xray_running: xray != null && xray.reason != "process",
+	probe_ok: xray?.ok,
 	hs_age: match(hs, /^[0-9]+$/) && int(hs) > 0 ? time() - int(hs) : null,
 	sb_running: trim(sh("pgrep sing-box >/dev/null 2>&1 && echo up")) == "up",
 	tun_up: trim(sh(sprintf("ip link show dev %s 2>/dev/null | grep -qE '[<,]UP[,>]' && echo up", tif))) == "up",
@@ -65,7 +70,9 @@ let facts = {
 	// Дефолты и полная таблица — РАЗНЫЕ факты: по первому судим «есть ли путь наружу», по второй
 	// ищем half-routes туннеля. Смешать их — значит принять любой маршрут за дефолт.
 	route_default: sh("ip -4 route show default 2>/dev/null"),
-	route_main: sh("ip -4 route show 2>/dev/null"),
+	route_main: sh(through_xray
+		? sprintf("ip -4 rule show 2>/dev/null | grep -q 'lookup %d' && ip -4 route show table %d 2>/dev/null", TUNNEL_TABLE, TUNNEL_TABLE)
+		: "ip -4 route show 2>/dev/null"),
 	route_direct: sh(sprintf("ip route show table %d 2>/dev/null", table)),
 	// Цепочку берём ЦЕЛИКОМ, с правилами: пустая hooked-цепочка после fw4 reload — реальный
 	// шрам, и «цепочка есть» о защите не говорит ничего (см. invariants.killswitch).

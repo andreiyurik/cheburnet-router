@@ -3,15 +3,12 @@
 // ИНВАРИАНТ: интерфейс один (awg0) — профиль это лишь СОХРАНЁННЫЙ .conf; применяет его тот же
 // replace_vpn.uc с автооткатом, что и ручную замену сервера. Подробно: [[0008-awg-profiles]].
 
-const MAX_PROFILES = 16;
+const MAX_PROFILES = 32;
 // Квирк ucode: length() считает БАЙТЫ — 64 байта = 32 кириллических символа.
 const MAX_NAME = 64;
 
-// Подряд «мёртвых» тиков сторожа (по 5 мин), после которых пробуем другой сервер: один-два — это
-// переходные состояния (rekey, перезапуск WAN), а не мёртвый сервер.
 const FAILOVER_AFTER = 3;
-// Перебрали всех и никто не ответил — повторяем круг не раньше, чем через столько мёртвых тиков (~1 ч).
-const FAILOVER_RETRY = 12;
+const FAILOVER_RETRY = 60;
 
 // normalize(raw) → { profiles:[{id,name}], active, auto, next_id, last_switch }. Мусор — пустой дефолт.
 // ИНВАРИАНТ: порядок profiles = приоритет автосмены.
@@ -20,15 +17,27 @@ function normalize(raw) {
 	let out = [];
 	for (let p in (type(r.profiles) == "array" ? r.profiles : []))
 		if (type(p) == "object" && type(p.id) == "string" && match(p.id, /^p[0-9]+$/) && type(p.name) == "string")
-			push(out, { id: p.id, name: p.name });
+			push(out, { id: p.id, name: p.name, protocol: p.protocol == "vless" ? "vless" : "awg",
+			            ...(type(p.sub) == "string" ? { sub: p.sub } : {}),
+			            ...(type(p.used) == "int" ? { used: p.used } : {}) });
 	let active = null;
-	for (let p in out) if (p.id == r.active) active = p.id;
+	let home = null;
+	for (let p in out) {
+		if (p.id == r.active) active = p.id;
+		if (p.id == r.home && p.id != r.active) home = p.id;
+	}
 	return {
 		profiles: out,
 		active: active,
+		home,
+		open: r.open === true,
 		auto: (r.auto === true),
 		next_id: (type(r.next_id) == "int" && r.next_id > 0) ? r.next_id : length(out) + 1,
 		last_switch: (type(r.last_switch) == "object") ? r.last_switch : null,
+		subscription: type(r.subscription) != "object" ? null : {
+			host: r.subscription.host,
+			removed: type(r.subscription.removed) == "array" ? [ ...r.subscription.removed ] : [],
+		},
 	};
 }
 
@@ -56,14 +65,14 @@ function clean_name(st, raw, except_id) {
 }
 
 // add(st, name) → { ok, state, id, error }. id выдаётся из счётчика (имя файла — не из ввода).
-function add(st, name) {
+function add(st, name, protocol) {
 	if (length(st.profiles) >= MAX_PROFILES)
 		return { ok: false, error: sprintf("не больше %d серверов — удалите лишний", MAX_PROFILES) };
 	let c = clean_name(st, name, null);
 	if (!c.ok) return c;
 	let id = sprintf("p%d", st.next_id);
 	let next = normalize(st);
-	push(next.profiles, { id: id, name: c.name });
+	push(next.profiles, { id: id, name: c.name, protocol: protocol ?? "awg" });
 	next.next_id = st.next_id + 1;
 	return { ok: true, state: next, id: id };
 }
@@ -83,6 +92,9 @@ function remove(st, id) {
 	if (st.active == id) return { ok: false, error: "этот сервер сейчас подключён — сначала переключитесь на другой" };
 	let next = normalize(st);
 	next.profiles = filter(next.profiles, (p) => p.id != id);
+	if (next.home == id) next.home = null;
+	let sub = find(st, id).sub;
+	if (sub && next.subscription) push(next.subscription.removed, sub);
 	return { ok: true, state: next };
 }
 
@@ -95,7 +107,7 @@ function reorder(st, ids) {
 		let p = find(st, id);
 		if (!p || index(map(out, (q) => q.id), id) >= 0)
 			return { ok: false, error: "порядок должен перечислять все серверы ровно по разу" };
-		push(out, { id: p.id, name: p.name });
+		push(out, { ...p });
 	}
 	next.profiles = out;
 	return { ok: true, state: next };
@@ -107,7 +119,9 @@ function mark_active(st, id, now, auto_switch) {
 	let next = normalize(st);
 	if (next.active != id)
 		next.last_switch = { from: name_of(st, st.active), to: name_of(st, id), at: now, auto: auto_switch === true };
+	next.home = id == st.home ? null : id == st.active ? st.home : auto_switch ? st.home ?? st.active : null;
 	next.active = id;
+	find(next, id).used = now;
 	return next;
 }
 
@@ -127,7 +141,8 @@ function failover_order(st) {
 // ИНВАРИАНТ: при недоступном домашнем интернете серверы НЕ перебираем — дело не в них.
 function decide_failover(ctx, prev) {
 	let p = prev ?? {};
-	if (!ctx.eligible || length(ctx.st.profiles) < 2)
+	let may_switch = ctx.eligible && length(ctx.st.profiles) >= 2;
+	if (!may_switch && !ctx.open)
 		return { action: null, log: [], state: {} };
 	if (ctx.tunnel_alive)
 		return { action: null, log: (p.dead ?? 0) >= FAILOVER_AFTER ? [ "VPN снова работает" ] : [], state: {} };
@@ -146,7 +161,11 @@ function decide_failover(ctx, prev) {
 		return { action: null, log: [], state: { dead: dead, tried: tried, exhausted: p.exhausted } };
 	if (p.exhausted) tried = [];
 
-	let cands = filter(failover_order(ctx.st), (id) => index(tried, id) < 0);
+	let cands = may_switch ? filter(failover_order(ctx.st), (id) => index(tried, id) < 0) : [];
+	if (length(cands) == 0 && ctx.open)
+		return { action: { open: true },
+		         log: [ "ни один сервер не ответил — пускаю интернет без VPN, защиту верну сам" ],
+		         state: {} };
 	if (length(cands) == 0)
 		return { action: null,
 		         log: [ "ни один сохранённый сервер не ответил — остаюсь на прежнем, повторю через час" ],
@@ -158,17 +177,20 @@ function decide_failover(ctx, prev) {
 	         state: { dead: dead, tried: [ ...tried, cands[0] ] } };
 }
 
-// public_view(st, protocol) → то, что видит панель: без секретов; active — только при AWG.
 function public_view(st, protocol) {
-	let awg = (protocol == "awg");
+	let connected = find(st, st.active);
+	let active = connected?.protocol == protocol ? connected.id : null;
 	return {
-		profiles: map(st.profiles, (p) => ({ id: p.id, name: p.name, active: awg && p.id == st.active })),
-		active: awg ? st.active : null,
+		profiles: map(st.profiles, (p) => ({ id: p.id, name: p.name, protocol: p.protocol, subscribed: p.sub != null, active: p.id == active, used: p.used ?? 0 })),
+		subscription: st.subscription ? { host: st.subscription.host } : null,
+		active,
 		auto: st.auto,
+		open: st.open,
+		home: st.home,
 		max: MAX_PROFILES,
 		last_switch: st.last_switch,
 	};
 }
 
 export { normalize, find, name_of, add, rename, remove, reorder, mark_active, failover_order,
-         decide_failover, public_view, MAX_PROFILES, FAILOVER_AFTER, FAILOVER_RETRY };
+         decide_failover, public_view, MAX_PROFILES, MAX_NAME, FAILOVER_AFTER, FAILOVER_RETRY };

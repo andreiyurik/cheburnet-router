@@ -139,7 +139,7 @@ function render_hotplug(table, tunnel_if, mode, ks_chain) {
 		"#!/bin/sh",
 		"# cheburnet: вернуть ip-часть data-plane (policy-routing) — она живёт только в ядре.",
 		"# Файл создаёт шаг firewall; правки перезапишутся при следующем применении.",
-		'[ "$ACTION" = "ifup" ] || exit 0',
+		'case "$ACTION" in ifup|ifdown) ;; *) exit 0 ;; esac',
 		"# Идёт установка/замена сервера — она сама двигает сеть (pid-файл + done-маркер ubus-слоя).",
 		'p=$(cat /tmp/cheburnet/pid 2>/dev/null)',
 		'if [ ! -f /tmp/cheburnet/done ] && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',

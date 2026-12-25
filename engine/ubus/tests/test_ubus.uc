@@ -17,7 +17,7 @@ test("list_descriptor: все методы реестра присутствую
 	ok(exists(d, "install"), "install в дескрипторе");
 	ok(exists(d, "set_mode"), "set_mode в дескрипторе");
 	// install объявляет свои аргументы; типы — образцы (string→"", array→[], object→{})
-	deep_eq(d.install, { protocol: "", awg_conf: "", root_password: "", ssid: "", wifi_key: "", dns_provider: "", domains: [], routing_opts: {}, accept_risk: false, token: "" }, "сигнатура install");
+	deep_eq(d.install, { protocol: "", awg_conf: "", vless_link: "", server: "", root_password: "", ssid: "", wifi_key: "", dns_provider: "", domains: [], routing_opts: {}, accept_risk: false, token: "" }, "сигнатура install");
 	deep_eq(d.set_mode, { mode: "" }, "сигнатура set_mode");
 	deep_eq(d.preflight, {}, "preflight без аргументов");
 });
@@ -184,7 +184,7 @@ test("validate: Full-тир — методов нет, install с protocol=reali
 });
 
 test("validate: профили — обязательные поля, типы, длина имени", () => {
-	eq(validate_request("add_profile", { name: "Германия", awg_conf: "[Interface]\n" }).ok, true);
+	eq(validate_request("add_profile", { name: "Германия", conf: "[Interface]\n" }).ok, true);
 	eq(validate_request("add_profile", { name: "Германия" }).ok, false, "без конфига — отказ");
 	eq(validate_request("rename_profile", { id: "p1", name: "" }).ok, false, "пустое имя");
 	eq(validate_request("order_profiles", { ids: "p1,p2" }).ok, false, "ids — массив");
@@ -212,9 +212,9 @@ test("validate: set_dns_provider — enum из каталога; dns_provider в
 		false, "невалидный провайдер в install");
 });
 
-test("validate: replace_awg_conf и factory_reset — обязательные строки", () => {
-	eq(validate_request("replace_awg_conf", { awg_conf: "[Interface]\n" }).ok, true);
-	eq(validate_request("replace_awg_conf", {}).ok, false, "awg_conf обязателен");
+test("validate: replace_conf и factory_reset — обязательные строки", () => {
+	eq(validate_request("replace_conf", { conf: "[Interface]\n" }).ok, true);
+	eq(validate_request("replace_conf", {}).ok, false, "awg_conf обязателен");
 	eq(validate_request("factory_reset", { confirm: "RESET" }).ok, true);
 	eq(validate_request("factory_reset", {}).ok, false, "confirm обязателен");
 });
@@ -228,6 +228,24 @@ test("requires_token: pre-install мутации install, install_cancel, apply_
 	eq(requires_token("set_mode"), false, "set_mode — admin, без токена");
 	eq(requires_token("status"), false, "status — read, без токена");
 	eq(requires_token("nope"), false, "неизвестный — false");
+});
+
+test("подписка: до установки по коду, после — только вошедшему владельцу", () => {
+	ok(requires_token("setup_subscription"));
+	eq(validate_request("setup_subscription", { url: "https://a.example/x" }).ok, false);
+	for (let method in [ "set_subscription", "refresh_subscription", "delete_subscription" ]) {
+		ok(index(acl_split().admin.write, method) >= 0, method);
+		ok(index(acl_split().unauth.write, method) < 0, method);
+	}
+	eq(validate_request("set_subscription", {}).ok, false);
+});
+
+test("set_lan_ip: после установки адрес меняет только вошедший владелец, без кода", () => {
+	eq(validate_request("set_lan_ip", { ip: "192.168.2.1" }).ok, true);
+	eq(validate_request("set_lan_ip", {}).ok, false);
+	eq(requires_token("set_lan_ip"), false);
+	ok(index(acl_split().admin.write, "set_lan_ip") >= 0);
+	ok(index(acl_split().unauth.write, "set_lan_ip") < 0);
 });
 
 test("validate: apply_lan_ip — ip и token обязательны", () => {
@@ -255,7 +273,7 @@ test("validate: pause_protection/resume_protection — admin, без аргум�
 test("acl_split: тиры выведены из реестра", () => {
 	let s = acl_split();
 	deep_eq(s.unauth.read, [ "preflight", "status", "check_lan_conflict", "install_progress" ], "anon read");
-	deep_eq(s.unauth.write, [ "apply_lan_ip", "install", "install_cancel" ], "anon write (токен-гейт)");
+	deep_eq(s.unauth.write, [ "apply_lan_ip", "setup_subscription", "setup_scan", "setup_join", "install", "install_cancel" ], "anon write (токен-гейт)");
 	// admin видит все методы
 	ok(index(s.admin.write, "set_mode") >= 0, "set_mode в admin write");
 	ok(index(s.admin.write, "update_list") >= 0, "update_list в admin write");

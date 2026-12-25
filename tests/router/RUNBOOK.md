@@ -105,7 +105,7 @@ bash tests/router/switch.sh
 bash tests/router/verify.sh
 ```
 
-На AWG скрипт делает **замену сервера** (`replace_awg_conf`) тем же конфигом со стенда. Если роутер
+На AWG скрипт делает **замену сервера** (`replace_conf`) тем же конфигом со стенда. Если роутер
 ещё на замороженном Reality/Hysteria2 ([ADR 0010](../../docs/kb/decisions/0010-freeze-full-tier.md)),
 это уход на AmneziaWG (`switch_to_awg`) — тот же путь, что у кнопки панели, с автооткатом.
 

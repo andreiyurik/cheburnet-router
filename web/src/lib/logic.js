@@ -38,7 +38,19 @@ export const PROTOCOLS = {
     file: true,
     full: false,
     switchMethod: 'switch_to_awg',
-    replaceMethod: 'replace_awg_conf',
+  },
+  vless: {
+    id: 'vless',
+    name: 'VLESS',
+    confKey: 'vless_link',
+    confLabel: 'Ссылка VLESS',
+    setupLabel: 'Ссылка VLESS или подписка',
+    confAsk: 'Вставьте ссылку VLESS.',
+    confHint: 'Скопируйте её из приложения или личного кабинета VPN-сервиса.',
+    placeholder: 'vless://…',
+    sniff: /^vless:\/\/[^\s@]+@\S+:\d+\S*$/i,
+    sniffError: 'Нужна ссылка одного сервера целиком: она начинается с vless://. ',
+    full: true,
   },
   // Заморожены (ADR 0009/0010): в мастере и смене туннеля их нет, но панель роутера, который на них
   // остался, должна назвать протокол правильно и предложить уйти на AWG — а не притвориться им.
@@ -51,13 +63,37 @@ export const PROTOCOLS = {
 export function checkConf(id, text) {
   const info = protocolInfo(id);
   const s = (text ?? '').trim();
+  if (s.length === 0 && info.confAsk) return info.confAsk;
+  if (id === 'vless' && isSubscription(s)) return 'Это подписка. Её добавляют кнопкой «Добавить сервер».';
   if (s.length === 0)
     return `Вставьте ${info.file ? 'или загрузите ' : ''}${info.confLabel.toLowerCase()}.`;
   return info.sniff.test(s) ? '' : info.sniffError;
 }
 
 // Порядок показа в мастере и панели (legacy-протоколов здесь нет — их не выбирают).
-export const PROTOCOL_ORDER = ['awg'];
+export const PROTOCOL_ORDER = ['awg', 'vless'];
+
+export function confProtocol(text) {
+  return /^\s*[a-z0-9]+:\/\//i.test(text ?? '') ? 'vless' : 'awg';
+}
+
+export const isSubscription = (text) => /^https:\/\/\S+$/i.test((text ?? '').trim());
+
+export const subscriptionFail = (reason) => reason?.match(/^subscription:(.+)$/s)?.[1].trim() ?? '';
+
+export const VLESS_BLOCKERS = {
+  ram: 'Для VLESS у роутера мало оперативной памяти: нужно от 256 МБ.',
+  space: 'Для VLESS на роутере мало места: нужно около 40 МБ.',
+};
+
+const COMPONENT_FAILS = {
+  ...VLESS_BLOCKERS,
+  download: 'Не удалось скачать компонент для VLESS. Проверьте интернет на роутере и попробуйте ещё раз.',
+};
+
+export function componentFail(reason) {
+  return COMPONENT_FAILS[reason?.match(/^component:(.+)$/)?.[1]] ?? '';
+}
 
 export function protocolList() {
   return PROTOCOL_ORDER.map((id) => PROTOCOLS[id]);
@@ -118,10 +154,12 @@ export function canOverride(report) {
 // field (conf|rootPass|rootPass2|ssid|wifiKey|token) — Setup подсвечивает и прокручивает к
 // нему: на длинной форме ошибка у кнопки оказывалась за два экрана от поля. f — поля формы Setup.
 export function validateSetup(f) {
-  const proto = 'awg'; // единственный устанавливаемый протокол (ADR 0010)
+  const proto = f.protocol ?? 'awg';
   const info = protocolInfo(proto);
   const conf = (f.confs?.[proto] ?? '').trim();
-  const confError = checkConf(proto, conf);
+  const subscribed = proto === 'vless' && isSubscription(conf);
+  if (subscribed && !f.server) return { error: 'Нажмите «Показать серверы» и выберите один из них.', field: 'conf' };
+  const confError = subscribed ? '' : checkConf(proto, conf);
   if (confError) return { error: confError, field: 'conf' };
 
   // Пароль НЕ обрезаем (в нём могут быть значимые пробелы) — сравниваем как есть.
@@ -157,6 +195,7 @@ export function validateSetup(f) {
       protocol: proto,
       // Конфиг кладём под ключом протокола (confKey) — тем же, что читает движок по PROTOCOLS.
       [info.confKey]: conf,
+      ...(subscribed ? { server: f.server } : {}),
       root_password: f.rootPass,
       ...wifiArgs,
       ...(f.dnsProvider ? { dns_provider: f.dnsProvider } : {}),
@@ -176,6 +215,8 @@ export const STEP_LABELS = {
   snapshot: 'Сохранение точки отката',
   vpn: 'Настройка VPN-туннеля',
   singbox: 'Настройка VPN-туннеля',
+  'xray-download': 'Загрузка компонента VLESS (около 11 МБ)',
+  xray: 'Настройка VPN-туннеля',
   dns: 'Настройка DNS и split-routing',
   doh: 'Шифрованный DNS',
   wifi: 'Настройка Wi-Fi',
@@ -187,7 +228,9 @@ export const STEP_LABELS = {
 // для чеклиста Installing: wifi — только при SSID.
 // ИНВАРИАНТ: порядок повторяет последовательность шагов движка (как в STEP_LABELS).
 export function installPlan(args) {
-  const ids = ['preflight', 'snapshot', 'vpn', 'dns', 'doh'];
+  const ids = args?.protocol === 'vless'
+    ? ['preflight', 'xray-download', 'snapshot', 'xray', 'dns', 'doh']
+    : ['preflight', 'snapshot', 'vpn', 'dns', 'doh'];
   if (args?.ssid) ids.push('wifi');
   ids.push('firewall', 'health-check');
   return ids.map((id) => ({ id, label: STEP_LABELS[id] }));
@@ -197,7 +240,28 @@ export function installPlan(args) {
 // (install_progress.reason; error=null → компонент оставляет свой текст). ШРАМ: все health:*
 // схлопывались в «сервер молчит, проверьте подписку», а причиной бывал баг на роутере (health:dns) —
 // код и совет обязаны совпадать 1:1 с install.uc.decide_outcome.
-export function explainFail(reason) {
+export function explainFail(reason, protocol) {
+  const component = componentFail(reason);
+  if (component) {
+    return {
+      error: component,
+      advice: { title: 'На роутере ничего не изменилось. Другой путь — AmneziaWG: ему компонент не нужен.', items: [], action: 'Назад к настройке' },
+    };
+  }
+  if (protocol === 'vless' && (reason === 'step:xray' || reason?.startsWith('health:tunnel'))) {
+    return {
+      error: reason === 'step:xray' ? 'Ссылка VLESS не принята.' : 'VPN-сервер не ответил — туннель не поднялся.',
+      advice: {
+        title: 'Изменения откатаны. Чаще всего это значит:',
+        items: [
+          'ссылка скопирована не целиком или устарела — возьмите свежую;',
+          'подписка закончилась или сервер отключён — проверьте личный кабинет;',
+          'этот сервер недоступен из вашей сети — попробуйте другой.',
+        ],
+        action: 'Вставить другую ссылку',
+      },
+    };
+  }
   if (reason === 'health:dns') {
     return {
       error: 'DNS на роутере не ответил.',
@@ -287,6 +351,8 @@ export function endpoint(conf) {
 
 // Краткая сводка туннеля без секретов: протокол + адрес сервера (ключей из .conf не показываем).
 export function tunnelSummary(args) {
+  if (args?.protocol === 'vless')
+    return `VLESS → ${args.server ?? args.vless_link.match(/@([^/?#]+)/)?.[1] ?? '—'}`;
   return `${PROTOCOLS.awg.name} → ${endpoint(args?.awg_conf)}`;
 }
 

@@ -14,17 +14,24 @@
 import { stdin, readfile, writefile, unlink, access, chmod, mkdir } from "fs";
 import { sh, run_stdin, shellquote } from "../lib/proc.uc";
 import { list_descriptor, validate_request, requires_token, make_error } from "./ubus.uc";
-import { cidr_overlap, suggest_lan, valid_lan_ip } from "../preflight/preflight.uc";
+import { cidr_overlap, suggest_lan, valid_lan_ip, lan_move_error } from "../preflight/preflight.uc";
+import { validate_wifi } from "../steps/wifi/wifi.uc";
 import { set_names, default_opts } from "../routing/routing.uc";
 import { default_provider, describe, catalog_for_ui } from "../steps/doh/providers.uc";
 import { owned_sections as dns_owned_sections } from "../steps/dns/dns.uc";
-import { default_protocol, tunnel_info, tunnel_health, is_legacy } from "../install/install.uc";
+import { default_protocol, tunnel_info, tunnel_health, is_legacy, uses_xray, conf_protocol } from "../install/install.uc";
+import { parse_link } from "../steps/xray/xray.uc";
+import { remembered_probe } from "../steps/xray/runtime.uc";
+import { current_uplink, interface_link } from "../lib/wan.uc";
+import { valid_url, BAD_URL } from "../profiles/subscription.uc";
+import { load_subscription } from "../profiles/download.uc";
 import { restart_tunnel_cmd } from "../watchdog/watchdog.uc";
 import { find as profile_find, add as profile_add, rename as profile_rename, remove as profile_remove,
          reorder as profile_reorder, public_view as profiles_view } from "../profiles/profiles.uc";
 import { load as profiles_load, save as profiles_save, read_conf as profile_read_conf,
          write_conf as profile_write_conf, drop_conf as profile_drop_conf,
-         conf_path as profile_conf_path, clear_active as profiles_clear_active } from "../profiles/store.uc";
+         conf_path as profile_conf_path, clear_active as profiles_clear_active,
+         drop_subscription as profiles_drop_subscription } from "../profiles/store.uc";
 
 // engine/ — относительно этого файла (engine/ubus/rpcd-cheburnet). Тот же приём, что в run.uc.
 // ENGINE_DIR — override ТОЛЬКО для host-тестов: длинные операции подменяются заглушками.
@@ -39,8 +46,11 @@ const CFG_FILE      = ETC_CHEBURNET + "/install.json"; // воспроизвод
 const PAYLOAD_FILE  = STATE_DIR + "/install-payload.json"; // вход для run.uc (содержит awg_conf → 600)
 const LOG_FILE      = STATE_DIR + "/install.log";
 const STATE_FILE    = STATE_DIR + "/state";
+const OPERATION_FILE = STATE_DIR + "/operation";
+const INSTALLING    = "starting";
 const DONE_FILE     = STATE_DIR + "/done";
 const REASON_FILE   = STATE_DIR + "/reason"; // машинный код исхода (decide_outcome.code) для UI
+const SUBSCRIPTION_FILE = STATE_DIR + "/subscription.json";
 const PID_FILE      = STATE_DIR + "/pid";
 
 // === I/O-хелперы === (sh/run_stdin — общие, см. lib/proc.uc)
@@ -92,6 +102,7 @@ function save_cfg(c) {
 		// set_mode стёр бы аварийный режим, reapply вернул бы защиту — и человек снова остался бы
 		// без интернета, ничего для этого не сделав.
 		paused: (c.paused === true),
+		paused_auto: (c.paused === true && c.paused_auto === true),
 	}));
 }
 
@@ -140,7 +151,7 @@ function forget_removed_direct_ips(before, after) {
 }
 
 // Человеческое имя протокола для сообщений об ошибках (панель показывает их как есть).
-const PROTO_NAMES = { awg: "AmneziaWG", reality: "VLESS+Reality", hysteria2: "Hysteria2" };
+const PROTO_NAMES = { awg: "AmneziaWG", vless: "VLESS", reality: "VLESS+Reality", hysteria2: "Hysteria2" };
 function proto_name(p) {
 	return PROTO_NAMES[p] ?? (p ?? "?");
 }
@@ -155,9 +166,11 @@ function mismatch_error(active, target) {
 		proto_name(active), proto_name(target)));
 }
 
-// validate_tunnel_conf(protocol, conf) → { ok, error } — СИНХРОННАЯ проверка AWG-конфига ДО фона:
-// битый вход отбиваем сразу, а не после провала всей установки. Ставится только AWG (ADR 0010).
 function validate_tunnel_conf(protocol, conf) {
+	if (uses_xray(protocol)) {
+		let link = parse_link(conf);
+		return { ok: link.ok, error: link.error };
+	}
 	let rc = run_stdin(engine_cli("steps/vpn/plan.uc") + " >/dev/null 2>&1", conf ?? "");
 	return rc == 0 ? { ok: true }
 		: { ok: false, error: "AWG-конфиг не разобран — проверьте, что вставлен целиком" };
@@ -179,6 +192,7 @@ function check_token(v) {
 function spawn_bg(cmd, state) {
 	unlink(DONE_FILE); unlink(LOG_FILE); unlink(REASON_FILE);
 	writefile(STATE_FILE, state + "\n");
+	writefile(OPERATION_FILE, state + "\n");
 	// STATE_FILE/REASON_FILE в env: длинная операция (run.uc) обновляет первый именем текущего
 	// шага («Шаг: vpn/dns/firewall…»), во второй пишет машинный код исхода при провале — UI
 	// говорит адресно («VPN-сервер не ответил» ≠ «упал шаг»). Кто env игнорирует (reset) —
@@ -227,12 +241,15 @@ function m_status() {
 		"echo \"doh=$(/etc/init.d/https-dns-proxy status 2>/dev/null | grep -qi running && echo up)\"; " +
 		"echo \"radios=$(uci -q show wireless 2>/dev/null | grep -c '=wifi-device')\"; " +
 		"echo \"ssid=$(uci -q get wireless.@wifi-iface[0].ssid 2>/dev/null)\"; " +
+		"echo \"upssid=$(uci -q get wireless.cheburnet_uplink.ssid 2>/dev/null)\"; " +
+		"echo \"upband=$(uci -q get wireless.$(uci -q get wireless.cheburnet_uplink.device 2>/dev/null).band 2>/dev/null)\"; " +
 		// Здоровье АКТИВНОГО туннеля (awg0 | singtun0 — имя из tunnel_info, не хардкод). Legacy Full-тир
 		// (ADR 0010): процесс sing-box жив и TUN поднят — рукопожатия у него нет.
 		// БЕЗ -x: busybox-pgrep сверяет argv[0] как запущено, а procd стартует демон по
 		// абсолютному пути — `pgrep -x sing-box` не совпадёт никогда, и панель показала бы
 		// «VPN не работает» на рабочем Reality (тот самый баг, ради которого признак и заводили).
 		"echo \"sbxrun=$(pgrep sing-box >/dev/null 2>&1 && echo up)\"; " +
+		"echo \"xrayrun=$(pgrep xray >/dev/null 2>&1 && pgrep hev-socks5-tunnel >/dev/null 2>&1 && echo up)\"; " +
 		// Флаг UP в скобках `<…,UP,…>`, а НЕ `state UP` и не фильтр `ip link show … up`: у TUN-
 		// устройства state=UNKNOWN, а фильтр `up` — синтаксис iproute2 (busybox ip его не знает).
 		// Промах здесь = ложное «туннель не поднят» на рабочем Reality, то есть тот же баг обратно.
@@ -266,7 +283,12 @@ function m_status() {
 	// Здоровье туннеля ОДНИМ признаком для любого протокола — чистая tunnel_health (install.uc,
 	// под юнитами). Панель ветвит текст по protocol, но «работает / не работает» берёт отсюда:
 	// раньше она судила по AWG-рукопожатию и на живом Reality честно врала «VPN не работает».
+	let probed = uses_xray(cfg.protocol) ? remembered_probe() : null;
+	if (installed && uses_xray(cfg.protocol) && !probed?.fresh && facts.alive != "1")
+		sh(sprintf("setsid %s </dev/null >/dev/null 2>&1 &", engine_cli("steps/xray/probe.uc")));
 	let tun_health = tunnel_health(cfg.protocol, {
+		xray_running: facts.xrayrun == "up",
+		probe_ok: probed?.ok,
 		hs_age: hs_age,
 		sb_running: (facts.sbxrun ?? "") == "up",
 		tun_up: (facts.tunup ?? "") == "up",
@@ -295,7 +317,8 @@ function m_status() {
 		installed: installed,
 		// Аварийный режим: панель обязана сказать прямо, что защита сейчас снята (см. pause.uc).
 		paused: (cfg.paused === true),
-		installing: (facts.alive ?? "") == "1",
+		paused_auto: (cfg.paused === true && cfg.paused_auto === true),
+		installing: facts.alive == "1" && trim(readfile(OPERATION_FILE) ?? "") == INSTALLING,
 		mode: mode,
 		protocol: cfg.protocol, // активный туннель (awg|reality) — UI показывает и предлагает замену
 
@@ -308,6 +331,11 @@ function m_status() {
 		dns_up: (facts.dns ?? "") == "up",
 		doh_up: (facts.doh ?? "") == "up",
 		wireless_present: wireless_present,
+		uplink: {
+			active: current_uplink()?.kind ?? null,
+			can_wifi: wireless_present && int(facts.radios) >= 2,
+			wifi: length(facts.upssid ?? "") > 0 ? { ssid: facts.upssid, band: facts.upband ?? "" } : null,
+		},
 		ssid: ssid,
 		dns_provider: dns_provider,
 		dns_provider_desc: describe(dns_provider),
@@ -319,6 +347,50 @@ function m_status() {
 		// первое, что видно в присланном скриншоте статуса при разборе жалоб.
 		forced: (type(cfg.forced) == "array") ? cfg.forced : [],
 	});
+}
+
+function write_secret(path, text) {
+	writefile(path, "");
+	chmod(path, 0o600);
+	writefile(path, text);
+}
+
+function write_payload(text) { write_secret(PAYLOAD_FILE, text); }
+
+function saved_subscription(url) {
+	let saved = json(readfile(SUBSCRIPTION_FILE) ?? "{}");
+	if (saved.url == url) return saved;
+	let fresh = load_subscription(url);
+	if (!fresh.ok) respond(make_error(fresh.error));
+	return { url, servers: fresh.servers };
+}
+
+function m_setup_subscription(v) {
+	let url = trim(v.url), found = load_subscription(url);
+	if (!found.ok) respond(make_error(found.error));
+	write_secret(SUBSCRIPTION_FILE, sprintf("%J", { url, servers: found.servers }));
+	respond({ servers: map(found.servers, (s) => s.name), skipped: found.skipped });
+}
+
+function m_set_subscription(v) {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	if (!valid_url(trim(v.url)))
+		respond(make_error(BAD_URL));
+	write_payload(trim(v.url));
+	respond({ status: "started", pid: spawn_bg(sprintf("%s --set < %s", engine_cli("profiles/refresh.uc"), PAYLOAD_FILE), "subscription") });
+}
+
+function m_refresh_subscription() {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	respond({ status: "started", pid: spawn_bg(engine_cli("profiles/refresh.uc"), "subscription") });
+}
+
+function m_delete_subscription() {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	respond(profiles_view(profiles_drop_subscription(), load_cfg().protocol));
 }
 
 function m_install(v) {
@@ -342,6 +414,15 @@ function m_install(v) {
 	// payload незачем.
 	let tunnel_key = tunnel_info(protocol).conf_key;
 	let tunnel_text = (type(v[tunnel_key]) == "string") ? v[tunnel_key] : "";
+
+	let subscription = null;
+	if (uses_xray(protocol) && match(tunnel_text, /^[[:space:]]*https:/i)) {
+		subscription = saved_subscription(trim(tunnel_text));
+		let picked = filter(subscription.servers, (s) => s.name == v.server)[0];
+		if (!picked) respond(make_error("выберите сервер из подписки ещё раз"));
+		subscription.server = picked.name;
+		tunnel_text = picked.link;
+	}
 
 	// Синхронная валидация туннель-конфига: битую ссылку/конфиг отбиваем ДО фона с понятной
 	// причиной (не гонять весь rollback-цикл и не заставлять читать лог).
@@ -374,11 +455,12 @@ function m_install(v) {
 		accept_risk: (v.accept_risk === true),
 	};
 	payload[tunnel_key] = tunnel_text;
-	writefile(PAYLOAD_FILE, sprintf("%J", payload));
-	chmod(PAYLOAD_FILE, 0o600);
+	if (subscription) payload.subscription = subscription;
+	write_payload(sprintf("%J", payload));
+	unlink(SUBSCRIPTION_FILE);
 
 	// Фон: run.uc — длинная операция (apk + шаги), не держим RPC (см. spawn_bg).
-	let pid = spawn_bg(sprintf("%s < %s", engine_cli("install/run.uc"), PAYLOAD_FILE), "starting");
+	let pid = spawn_bg(sprintf("%s < %s", engine_cli("install/run.uc"), PAYLOAD_FILE), INSTALLING);
 	respond({ status: "started", pid: pid });
 }
 
@@ -409,6 +491,38 @@ function m_install_progress() {
 	respond(resp);
 }
 
+function m_scan() {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	respond({ status: "started", pid: spawn_bg(engine_cli("steps/uplink/scan.uc"), "uplink-scan") });
+}
+
+function m_join(v) {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	let creds = validate_wifi(v.ssid, v.security == "none" ? "no-password" : v.key);
+	if (!creds.ok)
+		respond(make_error(join("; ", creds.errors)));
+	if (v.lan_ip != null && !valid_lan_ip(v.lan_ip))
+		respond(make_error("адрес роутера должен быть вида 192.168.X.Y"));
+	writefile(PAYLOAD_FILE, "");
+	chmod(PAYLOAD_FILE, 0o600);
+	writefile(PAYLOAD_FILE, sprintf("%J", { ssid: v.ssid, band: v.band, security: v.security, key: v.key, lan_ip: v.lan_ip }));
+	respond({ status: "started", pid: spawn_bg(sprintf("%s join < %s", engine_cli("steps/uplink/apply.uc"), PAYLOAD_FILE), "uplink") });
+}
+
+function m_leave() {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	respond({ status: "started", pid: spawn_bg(engine_cli("steps/uplink/apply.uc") + " leave", "uplink") });
+}
+
+function end_auto_pause() {
+	let cfg = load_cfg();
+	if (cfg.paused === true && cfg.paused_auto === true && !pid_alive())
+		sh(engine_cli("install/pause.uc") + " --resume >/dev/null 2>&1");
+}
+
 function m_set_mode(v) {
 	if (pid_alive())
 		respond(make_error("операция уже выполняется"));
@@ -432,7 +546,8 @@ function m_set_mode(v) {
 		                             : sprintf("не удалось применить режим %s", v.mode),
 			{ firewall: rc_fw, dns: rc_dns }));
 	}
-	respond({ status: "ok", mode: v.mode });
+	if (v.mode == "travel") end_auto_pause();
+	respond({ status: "ok", mode: v.mode, paused: load_cfg().paused === true });
 }
 
 function m_update_list(v) {
@@ -501,45 +616,34 @@ function m_set_domains(v) {
 	          rejected: rejected, was: length(cfg.user_domains) });
 }
 
+function lan_facts() {
+	let up = current_uplink();
+	return {
+		lan: interface_link("lan")?.cidr,
+		wan: (up?.name != "lan" ? up?.cidr : null) ?? interface_link("wan")?.cidr,
+	};
+}
+
 function m_check_lan_conflict() {
-	// Факты собирает тот же gather, что у preflight (lan_cidr/wan_cidr из ubus network.*);
-	// детект и подбор замены — чистые cidr_overlap/suggest_lan (под юнит-тестами).
-	let raw = sh(engine_cli("preflight/gather.uc"));
-	let facts = (substr(trim(raw), 0, 1) == "{") ? json(raw) : {};
-	if (!facts.lan_cidr || !facts.wan_cidr)
-		respond({ conflict: false, reason: "WAN ещё не поднят или подсети неизвестны — проверять нечего" });
-	let clash = cidr_overlap(facts.lan_cidr, facts.wan_cidr);
+	let net = lan_facts();
 	respond({
-		conflict: clash,
-		lan_cidr: facts.lan_cidr,
-		wan_cidr: facts.wan_cidr,
-		suggest_ip: clash ? suggest_lan(facts.wan_cidr) : null,
+		conflict: cidr_overlap(net.lan ?? "", net.wan ?? ""),
+		lan_ip: net.lan ? split(net.lan, "/")[0] : null,
+		lan_cidr: net.lan,
+		wan_cidr: net.wan,
+		suggest_ip: suggest_lan(net.wan ?? "", net.lan ?? ""),
 	});
 }
 
-function m_apply_lan_ip(v) {
-	// Токен сверен центральным гейтом (деструктив — только владелец install-токена).
+function m_move_lan(v) {
 	if (pid_alive())
 		respond(make_error("операция уже выполняется"));
-
-	// Граница доверия: подделанный запрос не должен уронить роутер в 0.0.0.0 (safety guard v1).
-	if (!valid_lan_ip(v.ip))
-		respond(make_error("ip должен быть вида 192.168.X.Y (валидные октеты, host 1..254)"));
-
-	// На 25.12+ ipaddr хранится в CIDR-форме — сохраняем маску, меняем только адрес.
-	let cur = trim(sh("uci -q get network.lan.ipaddr 2>/dev/null"));
-	let sl = index(cur, "/");
-	let newval = (sl >= 0) ? v.ip + substr(cur, sl) : v.ip;
-	// rc проверяем: упавший set/commit (ro-fs, битый конфиг) с ответом «applied» отправил бы
-	// пользователя на новый IP, которого роутер не получит (деструктив без права на молчаливый провал).
-	let rc = trim(sh(sprintf("uci set network.lan.ipaddr='%s' && uci commit network; echo $?", newval)));
-	if (rc != "0")
-		respond(make_error("не удалось сохранить новый адрес LAN — конфигурация не изменена (см. logread)"));
-
-	// Отложенный restart: caller успевает получить HTTP-ответ ДО разрыва сети (sleep 3);
-	// setsid отвязывает от rpcd-сессии — SIGHUP при её закрытии не убьёт restart (приём v1).
-	sh("setsid sh -c 'sleep 3; /etc/init.d/network restart' </dev/null >/dev/null 2>&1 &");
-	respond({ status: "applied", new_ip: v.ip, restart_in: 3 });
+	let net = lan_facts();
+	let refusal = lan_move_error(v.ip, net.lan, net.wan);
+	if (refusal)
+		respond(make_error(refusal));
+	spawn_bg(sprintf("%s lan %s", engine_cli("steps/uplink/apply.uc"), v.ip), "uplink-lan");
+	respond({ status: "applied", new_ip: v.ip });
 }
 
 function m_install_cancel(v) {
@@ -629,24 +733,24 @@ function m_set_dns_provider(v) {
 	respond({ status: "ok", dns_provider: v.provider });
 }
 
-function m_replace_awg_conf(v) {
+function m_replace_conf(v) {
 	if (pid_alive())
 		respond(make_error("операция уже выполняется"));
-	let active_awg = load_cfg().protocol;
-	if (active_awg != "awg")
-		respond(mismatch_error(active_awg, "awg"));
-	if (length(trim(sh("uci -q get network.awg0 2>/dev/null"))) == 0)
+	let active = load_cfg().protocol, target = conf_protocol(v.conf);
+	if (active != target)
+		respond(mismatch_error(active, target));
+	if (!access(CFG_FILE))
 		respond(make_error("VPN не установлен — пройдите мастер установки"));
 
 	// Синхронная валидация .conf ДО фона: битый/обрезанный конфиг отбиваем сразу, с причиной
 	// (vpn/plan.uc печатает ERROR-строки и выходит 1) — не тратим rollback-цикл.
-	let rc = run_stdin(engine_cli("steps/vpn/plan.uc") + " >/dev/null 2>&1", v.awg_conf);
-	if (rc != 0)
-		respond(make_error("AWG-конфиг не разобран — проверьте, что вставлен целиком"));
+	let vt = validate_tunnel_conf(target, v.conf);
+	if (!vt.ok)
+		respond(make_error(vt.error));
 
 	// Фон: replace_vpn.uc (snapshot → apply → handshake → commit/restore). Конфиг содержит
 	// приватный ключ → payload 600.
-	writefile(PAYLOAD_FILE, v.awg_conf);
+	writefile(PAYLOAD_FILE, v.conf);
 	chmod(PAYLOAD_FILE, 0o600);
 	let pid = spawn_bg(sprintf("%s < %s", engine_cli("install/replace_vpn.uc"), PAYLOAD_FILE), "replacing-vpn");
 	respond({ status: "started", pid: pid });
@@ -722,13 +826,13 @@ function m_list_profiles() {
 function m_add_profile(v) {
 	if (pid_alive())
 		respond(make_error("операция уже выполняется"));
-	let vt = validate_tunnel_conf("awg", v.awg_conf);
+	let protocol = conf_protocol(v.conf), vt = validate_tunnel_conf(protocol, v.conf);
 	if (!vt.ok)
 		respond(make_error(vt.error));
-	let r = profile_add(profiles_load(), v.name);
+	let r = profile_add(profiles_load(), v.name, protocol);
 	if (!r.ok)
 		respond(make_error(r.error));
-	profile_write_conf(r.id, v.awg_conf);
+	profile_write_conf(r.id, v.conf);
 	profiles_save(r.state);
 	profiles_reply(r.state);
 }
@@ -745,19 +849,22 @@ function m_update_profile_conf(v) {
 	if (pid_alive())
 		respond(make_error("операция уже выполняется"));
 	let st = profiles_load();
-	profile_or_fail(st, v.id);
-	let vt = validate_tunnel_conf("awg", v.awg_conf);
+	let p = profile_or_fail(st, v.id);
+	if (conf_protocol(v.conf) != p.protocol)
+		respond(make_error(sprintf("у сервера «%s» протокол %s — для %s добавьте новый сервер",
+			p.name, proto_name(p.protocol), proto_name(conf_protocol(v.conf)))));
+	let vt = validate_tunnel_conf(p.protocol, v.conf);
 	if (!vt.ok)
 		respond(make_error(vt.error));
 	// Активный и подключённый — меняем живой туннель: тот же пояс, что у замены сервера.
-	if (st.active == v.id && load_cfg().protocol == "awg") {
-		writefile(PAYLOAD_FILE, v.awg_conf);
+	if (st.active == v.id && load_cfg().protocol == p.protocol) {
+		writefile(PAYLOAD_FILE, v.conf);
 		chmod(PAYLOAD_FILE, 0o600);
 		let pid = spawn_bg(sprintf("%s --profile %s < %s", engine_cli("install/replace_vpn.uc"), v.id, PAYLOAD_FILE),
 			"replacing-vpn");
 		respond({ status: "started", pid: pid });
 	}
-	profile_write_conf(v.id, v.awg_conf);
+	profile_write_conf(v.id, v.conf);
 	profiles_reply(st);
 }
 
@@ -793,13 +900,27 @@ function m_activate_profile(v) {
 	let conf = profile_read_conf(p.id);
 	if (!conf)
 		respond(make_error(sprintf("файл конфига «%s» потерян — загрузите его заново", p.name)));
-	if (cfg.protocol != "awg")
-		switch_tunnel("awg", conf, p.id);
+	if (cfg.protocol != p.protocol)
+		switch_tunnel(p.protocol, conf, p.id);
 	if (st.active == p.id)
 		respond(make_error(sprintf("«%s» уже подключён", p.name)));
 	let pid = spawn_bg(sprintf("%s --profile %s < %s", engine_cli("install/replace_vpn.uc"), p.id,
 		profile_conf_path(p.id)), "replacing-vpn");
 	respond({ status: "started", pid: pid });
+}
+
+function m_check_profile(v) {
+	let p = profile_or_fail(profiles_load(), v.id);
+	let verdict = trim(sh(sprintf("%s %s 2>/dev/null", engine_cli("profiles/check.uc"), p.id)));
+	respond({ alive: verdict == "alive" ? true : verdict == "dead" ? false : null });
+}
+
+function m_set_open_fallback(v) {
+	let st = profiles_load();
+	st.open = v.enabled;
+	profiles_save(st);
+	if (!v.enabled) end_auto_pause();
+	profiles_reply(st);
 }
 
 function m_set_failover(v) {
@@ -896,10 +1017,20 @@ if (requires_token(method))
 if (method == "preflight")                  m_preflight();
 else if (method == "status")                m_status();
 else if (method == "check_lan_conflict")    m_check_lan_conflict();
-else if (method == "apply_lan_ip")          m_apply_lan_ip(v);
+else if (method == "setup_subscription")    m_setup_subscription(v);
+else if (method == "set_subscription")      m_set_subscription(v);
+else if (method == "refresh_subscription")  m_refresh_subscription();
+else if (method == "delete_subscription")   m_delete_subscription();
+else if (method == "apply_lan_ip")          m_move_lan(v);
+else if (method == "set_lan_ip")            m_move_lan(v);
 else if (method == "install")               m_install(v);
 else if (method == "install_progress")      m_install_progress();
 else if (method == "install_cancel")        m_install_cancel(v);
+else if (method == "setup_scan")            m_scan();
+else if (method == "uplink_scan")           m_scan();
+else if (method == "setup_join")            m_join(v);
+else if (method == "uplink_join")           m_join(v);
+else if (method == "uplink_leave")          m_leave();
 else if (method == "set_mode")              m_set_mode(v);
 else if (method == "update_list")           m_update_list(v);
 else if (method == "get_domains")           m_get_domains();
@@ -908,7 +1039,7 @@ else if (method == "service_restart")       m_service_restart(v);
 else if (method == "pause_protection")      toggle_protection(false);
 else if (method == "resume_protection")     toggle_protection(true);
 else if (method == "set_dns_provider")      m_set_dns_provider(v);
-else if (method == "replace_awg_conf")      m_replace_awg_conf(v);
+else if (method == "replace_conf")          m_replace_conf(v);
 else if (method == "switch_to_awg")         switch_tunnel("awg", v.awg_conf);
 else if (method == "list_profiles")         m_list_profiles();
 else if (method == "add_profile")           m_add_profile(v);
@@ -917,6 +1048,8 @@ else if (method == "update_profile_conf")   m_update_profile_conf(v);
 else if (method == "delete_profile")        m_delete_profile(v);
 else if (method == "order_profiles")        m_order_profiles(v);
 else if (method == "activate_profile")      m_activate_profile(v);
+else if (method == "check_profile")         m_check_profile(v);
+else if (method == "set_open_fallback")     m_set_open_fallback(v);
 else if (method == "set_failover")          m_set_failover(v);
 else if (method == "diagnostics")           m_diagnostics();
 else if (method == "install_token")         m_install_token();

@@ -1,18 +1,22 @@
 // tick.uc — ОДИН тик сторожа (импурно, router-side): собрать инварианты → решить → починить.
-//   ucode -R tick.uc          # так его зовёт cron (раз в 5 минут, см. cron.uc)
+//   ucode -R tick.uc --cron   # каждую минуту; полная проверка раз в 5 минут, между ними — только автосмена
 // ЧТО должно быть истинно — engine/invariants; ЧЕМ чинить — те же шаги, что зовёт установка
 // (watchdog.repair_cmd, под юнитами). Здесь только склейка и лог.
 
-import { readfile, writefile, access, mkdir, unlink } from "fs";
+import { readfile, writefile, access, mkdir, unlink, open } from "fs";
 import { sh, shellquote } from "../lib/proc.uc";
+import { online_via } from "../lib/wan.uc";
 import { evaluate } from "../invariants/invariants.uc";
-import { decide, repair_cmd, SETTLE_S } from "./watchdog.uc";
-import { decide_failover, name_of, FAILOVER_AFTER } from "../profiles/profiles.uc";
-import { load as profiles_load, conf_path } from "../profiles/store.uc";
+import { decide, repair_cmd, restart_tunnel_cmd, SETTLE_S } from "./watchdog.uc";
+import { decide_failover, failover_order, find, name_of, mark_active, FAILOVER_AFTER } from "../profiles/profiles.uc";
+import { load as profiles_load, save as profiles_save, conf_path } from "../profiles/store.uc";
 
 const STATE_DIR = getenv("STATE_DIR")     ?? "/tmp/cheburnet";
 const ETC       = getenv("ETC_CHEBURNET") ?? "/etc/cheburnet";
 const STATE_FILE = STATE_DIR + "/watchdog.json";
+const REFRESH_FILE = STATE_DIR + "/subscription-checked";
+const REFRESH_EVERY = 86400;
+const REFRESH_WHEN_DEAD = 3600;
 const FAILOVER_FILE = STATE_DIR + "/failover.json";
 let ENGINE = getenv("ENGINE_DIR") ?? (sourcepath(0, true) + "/..");
 
@@ -34,6 +38,16 @@ function log(line) {
 	sh(sprintf("logger -t cheburnet-watchdog %s", shellquote(line)));
 }
 
+if (!access(STATE_DIR)) mkdir(STATE_DIR, 0o755);
+let turn = open(STATE_DIR + "/tick.lock", "w");
+if (!turn.lock("xn")) exit(0);
+
+let full = ARGV[0] != "--cron" || int(time() / 60) % 5 == 0;
+if (!full) {
+	let st = profiles_load();
+	if (!st.open && !(st.auto && length(st.profiles) >= 2) && load_cfg().paused_auto !== true) exit(0);
+}
+
 // Факты собираем тем же gather, что зовут диагностика и тесты. Не собрались (нет команд, битый
 // вывод) — молча выходим: сторож не имеет права действовать по недостоверным фактам.
 let facts_raw = trim(sh(sprintf("ucode -R %s/invariants/gather.uc 2>/dev/null", ENGINE)));
@@ -50,7 +64,7 @@ let uptime = up_m ? int(up_m[1]) : null;
 
 let facts = json(facts_raw);
 let is_busy = busy();
-let d = decide(evaluate(facts), state, is_busy, uptime);
+let d = full ? decide(evaluate(facts), state, is_busy, uptime) : { action: null, log: [], state };
 
 for (let i = 0; i < length(d.log); i++)
 	log(d.log[i]);
@@ -69,64 +83,150 @@ if (d.action) {
 	}
 }
 
-if (!access(STATE_DIR))
-	mkdir(STATE_DIR, 0o755);
 writefile(STATE_FILE, sprintf("%J\n", d.state));
 
 // --- автосмена сервера (engine/profiles) — только если инварианты сами ничего не чинили в этом тике ---
 
-// wan_online(wan_if) — есть ли интернет МИМО туннеля: ping, привязанный к WAN-интерфейсу (half-routes
-// на awg0 его не перехватывают). Два адреса — один бывает недоступен сам по себе.
-function wan_online(wan_if) {
-	if (!wan_if) return false;
-	return trim(sh(sprintf("ping -c 1 -W 3 -I %s 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 3 -I %s 8.8.8.8 >/dev/null 2>&1; echo $?",
-		shellquote(wan_if), shellquote(wan_if)))) == "0";
+function switch_protocol(id) {
+	let before = profiles_load();
+	let reply = sh(sprintf("printf '%%s' %s | ucode -R %s/ubus/rpcd-cheburnet call activate_profile",
+		shellquote(sprintf("%J", { id })), ENGINE));
+	if (!match(reply, /"status": *"started"/)) return null;
+	for (let i = 0; i < 200 && !access(STATE_DIR + "/done"); i++) sh("sleep 3");
+	if (trim(readfile(STATE_DIR + "/done") ?? "") != "0") return false;
+	let state = profiles_load();
+	state.active = before.active;
+	state.home = before.home;
+	profiles_save(mark_active(state, id, time(), true));
+	return true;
 }
 
-// switch_profile(id) → true | false | null — та же замена сервера, что из панели (snapshot → handshake →
-// commit/restore), под тем же замком pid/done. null — замок занят: между началом тика и этим местом
-// (пинги — до 6 с) панель могла запустить свою операцию. ШРАМ (ревью): две замены разом перетирают
-// снимок друг друга, и откат возвращает непроверенный сервер. Перепроверка — вплотную к захвату.
-function switch_profile(id) {
+function run_locked(state, cmd) {
 	if (busy()) return null;
 	writefile(STATE_DIR + "/pid", trim(sh("echo $PPID")) + "\n");
 	unlink(STATE_DIR + "/done");
-	unlink(STATE_DIR + "/reason"); // причина прошлой операции не должна достаться этой
-	writefile(STATE_DIR + "/state", "replacing-vpn\n");
-	// >> — журнал прошлой операции человека (его провал) не затираем: он нужен для диагностики.
-	let logf = STATE_DIR + "/install.log";
-	sh(sprintf("echo '--- автосмена сервера ---' >> %s", logf));
-	let rc = trim(sh(sprintf("ucode -R %s/install/replace_vpn.uc --profile %s --auto < %s >>%s 2>&1; echo $?",
-		ENGINE, id, conf_path(id), logf)));
+	unlink(STATE_DIR + "/reason");
+	writefile(STATE_DIR + "/state", state + "\n");
+	writefile(STATE_DIR + "/operation", state + "\n");
+	let rc = trim(sh(sprintf("%s >> %s/install.log 2>&1; echo $?", cmd, STATE_DIR)));
 	writefile(STATE_DIR + "/done", rc + "\n");
 	return rc == "0";
 }
 
-if (!d.action) {
-	let cfg = load_cfg();
-	let pst = profiles_load();
-	let raw_fo = readfile(FAILOVER_FILE);
-	let prev = (raw_fo && substr(trim(raw_fo), 0, 1) == "{") ? json(raw_fo) : {};
-	let eligible = pst.auto && facts.protocol == "awg" && cfg.paused !== true && !is_busy
-		&& (uptime == null || uptime >= SETTLE_S);
-	let alive = (facts.tunnel_alive === true);
-	// Пинг — только когда решение от него зависит (туннель мёртв достаточно долго), а не каждый тик.
-	let wan = (eligible && !alive && length(pst.profiles) >= 2 && (prev.dead ?? 0) + 1 >= FAILOVER_AFTER)
-		? wan_online(facts.wan_if) : null;
-	let f = decide_failover({ st: pst, eligible: eligible, tunnel_alive: alive, wan_online: wan }, prev);
-	for (let i = 0; i < length(f.log); i++)
-		log(f.log[i]);
-	if (f.action) {
-		let from = name_of(pst, pst.active), to = name_of(pst, f.action.profile);
-		let ok = switch_profile(f.action.profile);
-		if (ok == null)
-			f.state = prev; // занято панелью — попробуем на следующем тике, кандидата не «тратим»
-		else if (ok) {
-			log(sprintf("сервер «%s» недоступен — подключён «%s»", from ?? "прежний", to));
-			f.state = {}; // работающий сервер найден — остаёмся на нём, счёт заново
-		} else
-			log(sprintf("«%s» тоже не ответил — прежний сервер возвращён", to));
+function switch_profile(id) {
+	return run_locked("replacing-vpn", sprintf("ucode -R %s/install/replace_vpn.uc --profile %s --auto < %s", ENGINE, id, conf_path(id)));
+}
+
+function refresh_due(cfg) {
+	if (is_busy || cfg.paused === true || (uptime != null && uptime < SETTLE_S) || !access(ETC + "/subscription"))
+		return false;
+	let last = int(trim(readfile(REFRESH_FILE) ?? "0")), age = time() - last;
+	return age < 0 || age >= (facts.tunnel_alive === true ? REFRESH_EVERY : REFRESH_WHEN_DEAD);
+}
+
+if (full && !d.action && refresh_due(load_cfg())) {
+	writefile(REFRESH_FILE, time() + "\n");
+	if (run_locked("subscription", sprintf("ucode -R %s/profiles/refresh.uc", ENGINE)) === false)
+		log("подписка не обновилась — серверы прежние");
+}
+
+function switch_to(st, id) {
+	return find(st, id).protocol == facts.protocol ? switch_profile(id) : switch_protocol(id);
+}
+
+const CHECK_DEAD = 3;
+function check(id) {
+	return int(trim(sh(sprintf("ucode -R %s/profiles/check.uc %s >/dev/null 2>&1; echo $?", ENGINE, id))));
+}
+
+function resume_protection() {
+	sh(sprintf("ucode -R %s/install/pause.uc --resume >/dev/null 2>&1", ENGINE));
+}
+
+function follow_address(cfg) {
+	if (facts.protocol != "awg" || facts.tunnel_alive === true) return;
+	let host = trim(sh("uci -q get network.awg0_peer.endpoint_host"));
+	if (!length(host) || match(host, /^[0-9.]+$/) || index(host, ":") >= 0) return;
+	let found = filter(split(sh(sprintf("resolveip -4 -t 5 %s 2>/dev/null", shellquote(host))), "\n"), (ip) => match(ip, /^[0-9.]+$/));
+	let used = match(sh("awg show awg0 endpoints 2>/dev/null"), /[[:space:]]([0-9.]+):[0-9]+/)?.[1];
+	if (!length(found) || used in found) return;
+	log("у сервера сменился адрес — переподключаюсь");
+	sh(restart_tunnel_cmd(cfg));
+}
+
+const HOME_STEADY = 3;
+function return_home(st, steady) {
+	if (!st.home || !full) return steady ?? 0;
+	if (check(st.home) != 0) return 0;
+	if ((steady ?? 0) + 1 < HOME_STEADY) return (steady ?? 0) + 1;
+	let ok = switch_to(st, st.home);
+	if (ok) log(sprintf("«%s» снова отвечает — вернулся на него", name_of(st, st.home)));
+	return ok == null ? steady : 0;
+}
+
+function leave_open_mode(st, cfg) {
+	if (!st.open || cfg.routing_opts?.mode == "travel") {
+		resume_protection();
+		log("интернет без VPN больше не разрешён — защита включена");
+		return;
 	}
-	writefile(FAILOVER_FILE, sprintf("%J\n", f.state));
+	if (facts.tunnel_alive === true) {
+		resume_protection();
+		log("VPN снова отвечает — защита включена");
+		return;
+	}
+	if (!full || !st.auto) return;
+	let order = failover_order(st);
+	for (let id in st.home ? [ st.home, ...filter(order, (o) => o != st.home) ] : order) {
+		if (check(id) != 0) continue;
+		resume_protection();
+		if (switch_to(st, id)) log(sprintf("подключён «%s» — защита включена", name_of(st, id)));
+		return;
+	}
+}
+
+function fail_over(st, cfg, prev) {
+	let may_switch = st.auto, open_allowed = st.open && cfg.routing_opts?.mode != "travel";
+	let alive = facts.tunnel_alive === true;
+	let wan = (!alive && (may_switch || open_allowed) && (prev.dead ?? 0) + 1 >= FAILOVER_AFTER) ? online_via(facts.wan_if) : null;
+	let ctx = { st, eligible: may_switch, open: open_allowed, tunnel_alive: alive, wan_online: wan };
+	for (let f = decide_failover(ctx, prev);; f = decide_failover(ctx, f.state)) {
+		for (let line in f.log) log(line);
+		if (!f.action) return f.state;
+		if (f.action.open) {
+			if (busy() || load_cfg().paused === true) return prev;
+			sh(sprintf("ucode -R %s/install/pause.uc --auto >/dev/null 2>&1", ENGINE));
+			return {};
+		}
+		let to = name_of(st, f.action.profile);
+		if (check(f.action.profile) == CHECK_DEAD) {
+			log(sprintf("«%s» тоже не отвечает", to));
+			continue;
+		}
+		let ok = switch_to(st, f.action.profile);
+		if (ok == null) return prev;
+		if (ok) {
+			log(sprintf("сервер «%s» недоступен — подключён «%s»", name_of(st, st.active) ?? "прежний", to));
+			return {};
+		}
+		log(sprintf("«%s» тоже не ответил — прежний сервер возвращён", to));
+		return f.state;
+	}
+}
+
+let cfg = load_cfg(), profiles = profiles_load();
+let settled = uptime == null || uptime >= SETTLE_S;
+if (!d.action && !is_busy && !busy() && settled && facts.protocol in [ "awg", "vless" ]) {
+	let saved = readfile(FAILOVER_FILE), prev = (saved && substr(trim(saved), 0, 1) == "{") ? json(saved) : {};
+	let next = {};
+	if (cfg.paused !== true) {
+		follow_address(cfg);
+		next = fail_over(profiles, cfg, prev);
+		if (facts.tunnel_alive === true && profiles.auto) next.home_steady = return_home(profiles, prev.home_steady);
+	} else if (cfg.paused_auto === true) {
+		follow_address(cfg);
+		leave_open_mode(profiles, cfg);
+	}
+	writefile(FAILOVER_FILE, sprintf("%J\n", next));
 }
 exit(0);

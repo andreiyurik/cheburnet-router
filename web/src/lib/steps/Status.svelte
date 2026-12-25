@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import { cheburnet, login, isLoggedIn, logout, isAccessDenied } from '../ubus.js';
   import { FORCED_LABELS, heroKind, switchTargets, tunnelRowText, protocolInfo, checkConf, SUPPORT } from '../logic.js';
-  import { viewFromHash, heroView, repairPlan, repairRefusal, repairFailure, REPAIR_DONE } from '../panel.js';
+  import { viewFromHash, heroView, repairPlan, repairRefusal, repairFailure, REPAIR_DONE, uplinkView } from '../panel.js';
   import { addressWord } from '../domains.js';
   import * as Alert from '$lib/components/ui/alert/index.js';
   import Button from '$lib/components/ui/button/button.svelte';
@@ -18,7 +18,6 @@
   import StatusList from '$lib/components/StatusList.svelte';
   import StatusRow from '$lib/components/StatusRow.svelte';
   import ConfCheck from '$lib/components/ConfCheck.svelte';
-  import Servers from '$lib/components/Servers.svelte';
   import FileButton from '$lib/components/FileButton.svelte';
   import Hero from '$lib/components/panel/Hero.svelte';
   import Tile from '$lib/components/panel/Tile.svelte';
@@ -176,8 +175,9 @@
 
   const setMode = (mode) =>
     admin('Режим', async () => {
-      await cheburnet('set_mode', { mode });
-      action = mode === 'travel' ? 'Режим «В поездке»: весь трафик идёт через VPN.' : 'Режим «Дома»: список сайтов снова работает.';
+      const { paused } = await cheburnet('set_mode', { mode });
+      if (paused) action = 'Режим сменили, но защита выключена: трафик идёт мимо VPN, пока вы её не включите.';
+      else action = mode === 'travel' ? 'Режим «В поездке»: весь трафик идёт через VPN.' : 'Режим «Дома»: список сайтов снова работает.';
     }, 'home');
 
   const restart = (service, label) =>
@@ -237,11 +237,12 @@
   const resumeProtection = () =>
     admin('Возврат защиты', () => cheburnet('resume_protection'), 'home');
   let providerSel = $state('');
-  const kind = $derived(repairing ? 'fixing' : heroKind(s));
+  const offline = $derived(s?.uplink?.active === null);
+  const kind = $derived(repairing ? 'fixing' : heroKind(s) === 'down' && offline ? 'offline' : heroKind(s));
   const active = $derived(protocolInfo(s?.protocol));
   const travel = $derived(s?.mode === 'travel');
   const hero = $derived({
-    ...heroView(kind, { mode: s?.mode, name: serverName, legacy: active.legacy }),
+    ...heroView(kind, { mode: s?.mode, name: serverName, legacy: active.legacy, auto: s?.paused_auto }),
     ...(repairing && { text: repairStep }),
   });
   const provider = $derived(s?.dns_provider_desc);
@@ -308,7 +309,7 @@
     action = '';
     replaceLog = '';
     try {
-      await cheburnet(active.replaceMethod, { [active.confKey]: conf });
+      await cheburnet('replace_conf', { conf });
       replacePhase = 'running';
       replaceTimer = setInterval(pollReplace, 2000);
     } catch (e) {
@@ -333,8 +334,8 @@
         } else {
           replacePhase = 'fail';
           action = 'Новый сервер тоже не отозвался — прежний возвращён автоматически. Проверьте, что '
-            + 'конфиг свежий и сервер жив. Если несколько серверов подряд не работают, дело, скорее '
-            + 'всего, не в них, а в сети: если она не пропускает UDP, AmneziaWG в ней не поднимется ни с каким сервером.';
+            + 'конфиг свежий и сервер жив.'
+            + (active.file ? ' Не работают несколько подряд — сеть может не пропускать AmneziaWG: добавьте сервер VLESS.' : '');
         }
         await refresh();
       }
@@ -493,8 +494,10 @@
       </details>
     {/if}
 
-    <Servers {loggedIn} shown={view === 'server'} protocol={s.protocol} healthy={s.tunnel_health === 'up' && !s.paused} onDenied={askLogin}
-             onChanged={() => { refresh(); loadServerName(); }} />
+    {#await import('../components/Servers.svelte') then { default: Servers }}
+      <Servers {loggedIn} shown={view === 'server'} protocol={s.protocol} healthy={s.tunnel_health === 'up' && !s.paused} onDenied={askLogin}
+               onChanged={() => { refresh(); loadServerName(); }} />
+    {/await}
 
     {#if !active.legacy}
       <Card.Root variant="flush">
@@ -504,7 +507,7 @@
             <Textarea bind:value={replaceConf} rows="5" class="font-mono" disabled={busy} placeholder={active.placeholder} />
             <ConfCheck id={active.id} text={replaceConf} />
           </Field>
-          <FileButton accept=".conf,text/plain" onchange={onReplaceFile} disabled={busy}>Загрузить .conf</FileButton>
+          {#if active.file}<FileButton accept=".conf,text/plain" onchange={onReplaceFile} disabled={busy}>Загрузить .conf</FileButton>{/if}
           <Button disabled={busy || replaceConf.trim().length === 0} onclick={replaceTunnel}>
             {replacePhase === 'running' ? 'Применяю…' : 'Заменить конфиг'}
           </Button>
@@ -532,6 +535,8 @@
       <Hero kind={kind === 'none' ? 'paused' : kind} {travel} view={hero}>
         {#if kind === 'down' || kind === 'dns'}
           <Button variant="hero" size="lg" class="mt-2" disabled={busy} onclick={() => repair('home')}><Wrench />Починить</Button>
+        {:else if kind === 'offline'}
+          <Button variant="hero" size="lg" class="mt-2" href="#internet">Подключить интернет</Button>
         {:else if kind === 'fixing'}
           <Button variant="hero" size="lg" class="mt-2" disabled><Spinner />Подождите немного</Button>
         {:else if kind === 'paused'}
@@ -569,8 +574,8 @@
         : travel ? 'Всё едет поездом, через VPN. Дорога закрыта.' : 'Поезд — это VPN, машинка — сайты напрямую.'}
     </p>
 
-    <div class="grid grid-cols-2 gap-3 *:last:col-span-2">
-      <Tile href="#server" tone="sky" label="Сервер" value={serverName || active.name} hint={kind === 'down' ? 'не отвечает' : kind === 'paused' ? 'выключен' : 'на связи'}>
+    <div class="grid grid-cols-2 gap-3">
+      <Tile href="#server" tone="sky" label="Сервер" value={serverName || active.name} hint={kind === 'down' || kind === 'offline' ? 'не отвечает' : kind === 'paused' ? 'выключен' : 'на связи'}>
         {#snippet icon()}<Flag name={serverName} />{/snippet}
       </Tile>
       <Tile href="#sites" tone="sun" label="Напрямую"
@@ -581,6 +586,12 @@
       <Tile href="#filter" tone="rose" label="Фильтр" value={provider?.name ?? 'Не выбран'} hint={provider?.description ?? ''}>
         {#snippet icon()}<Sticker kind="shield" />{/snippet}
       </Tile>
+      {#if s.uplink}
+        {@const net = uplinkView(s.uplink)}
+        <Tile href="#internet" tone="sky" label="Интернет" value={net.value} hint={net.hint}>
+          {#snippet icon()}<Sticker kind="globe" />{/snippet}
+        </Tile>
+      {/if}
     </div>
     {/if}
 
@@ -591,6 +602,11 @@
   {:else if view === 'sites'}
     {@render pageTitle('Сайты напрямую', true)}
     <Sites {loggedIn} {travel} imported={s.imported_domains} onDenied={askLogin} onChanged={refresh} />
+  {:else if view === 'internet'}
+    {@render pageTitle('Интернет', true)}
+    {#await import('../components/Uplink.svelte') then { default: Uplink }}
+      <Uplink uplink={s.uplink} onDenied={askLogin} onChanged={refresh} />
+    {/await}
   {:else if view === 'filter'}
     {@render pageTitle('Фильтр', true)}
     <div role="radiogroup" aria-label="Фильтр" class="flex flex-col gap-3">

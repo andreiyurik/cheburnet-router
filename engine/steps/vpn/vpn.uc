@@ -292,5 +292,16 @@ function build_vpn_plan(parsed, opts) {
 	};
 }
 
-export { owned_sections, route_sections, build_arm_ops, build_disarm_ops, split_endpoint, parse_awg_conf,
+function build_check_conf(parsed, mark) {
+	let iface = parsed.interface, peer = parsed.peers[0] ?? {};
+	let lines = [ "[Interface]", "PrivateKey = " + iface.PrivateKey, "FwMark = " + mark ];
+	for (let name in [ ...map(AWG_PARAMS, (p) => p[0]), ...map(AWG_FLAGS, (p) => p[0]) ])
+		if (length(iface[name] ?? "")) push(lines, name + " = " + iface[name]);
+	push(lines, "[Peer]", "PublicKey = " + peer.PublicKey);
+	if (peer.PresharedKey) push(lines, "PresharedKey = " + peer.PresharedKey);
+	push(lines, "Endpoint = " + peer.Endpoint, "AllowedIPs = 0.0.0.0/0, ::/0", "PersistentKeepalive = 1");
+	return join("\n", lines) + "\n";
+}
+
+export { build_check_conf, owned_sections, route_sections, build_arm_ops, build_disarm_ops, split_endpoint, parse_awg_conf,
          build_vpn_plan, unsupported_awg_opts };

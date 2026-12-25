@@ -83,29 +83,33 @@ function cidr_overlap(a, b) {
 	return int(A.ip / div) == int(B.ip / div);       // int(x/div) = обнуление младших битов
 }
 
-// suggest_lan(wan_cidr) → "192.168.X.1" — кандидат нового LAN-IP, чья /24 НЕ пересекается с
-// WAN (проверка той же cidr_overlap — никаких префикс-сравнений «на глаз», урок v1). Набор
-// кандидатов из v1 (частые домашние, но не дефолтные у провайдерских модемов). null —
-// практически недостижимо (WAN-подсеть накрывает максимум один кандидат).
-const LAN_CANDIDATES = [ 2, 3, 4, 8, 9, 10, 11 ];
-
-function suggest_lan(wan_cidr) {
-	for (let i = 0; i < length(LAN_CANDIDATES); i++) {
-		let net = sprintf("192.168.%d.0/24", LAN_CANDIDATES[i]);
-		if (!cidr_overlap(net, wan_cidr))
-			return sprintf("192.168.%d.1", LAN_CANDIDATES[i]);
-	}
-	return null;
-}
-
-// valid_lan_ip(ip) → bool. Граница доверия apply_lan_ip: принимаем ТОЛЬКО 192.168.X.Y с
-// валидными октетами и host-частью 1..254 — подделанный запрос не уронит роутер в
-// 0.0.0.0/255.255.255.255 (safety guard из v1, ужесточённый: v1 пускал октеты до 999).
 function valid_lan_ip(ip) {
 	let m = match(ip ?? "", /^192\.168\.([0-9]{1,3})\.([0-9]{1,3})$/);
 	if (!m) return false;
 	let x = int(m[1]), y = int(m[2]);
 	return x >= 0 && x <= 255 && y >= 1 && y <= 254;
+}
+
+const LAN_CANDIDATES = [ 2, 3, 4, 8, 9, 10, 11 ];
+
+function suggest_lan(wan_cidr, lan_cidr) {
+	for (let octet in LAN_CANDIDATES) {
+		let net = sprintf("192.168.%d.0/24", octet);
+		if (!cidr_overlap(net, wan_cidr) && !cidr_overlap(net, lan_cidr))
+			return sprintf("192.168.%d.1", octet);
+	}
+	return null;
+}
+
+function lan_move_error(ip, lan_cidr, wan_cidr) {
+	if (!valid_lan_ip(ip))
+		return "адрес должен быть вида 192.168.X.Y, например 192.168.2.1";
+	let lan = split(lan_cidr ?? "", "/");
+	if (ip == lan[0])
+		return "у роутера уже этот адрес";
+	if (cidr_overlap(sprintf("%s/%s", ip, lan[1] ?? "24"), wan_cidr))
+		return sprintf("этот адрес занят сетью, откуда приходит интернет (%s), выберите другой", wan_cidr);
+	return null;
 }
 
 // check(id, ok, detail, fix, severity) — один результат; fix только при провале. severity: "hard"
@@ -118,7 +122,7 @@ function check(id, ok, detail, fix, severity) {
 
 // evaluate(facts, req) → { passed, checks, hard_failed, soft_failed, overridable }. passed=false →
 // движок систему не трогает; overridable = все провалы soft → владелец вправе поставить как есть.
-// facts: { arch, openwrt_version, flash_free_mb, ram_total_mb, deps_installable: {pkg: bool}, lan_cidr, wan_cidr }
+// facts: { arch, openwrt_version, flash_free_mb, ram_total_mb, deps_installable: {pkg: bool}, uplink, lan_cidr, wan_cidr }
 function evaluate(facts, req) {
 	let r = resolve_req(req);
 	let checks = [];
@@ -157,14 +161,16 @@ function evaluate(facts, req) {
 	push(checks, check("deps", length(missing) == 0,
 		length(missing) == 0 ? sprintf("все зависимости ставятся (%d)", length(r.deps))
 		                      : sprintf("не ставятся: %s", join(", ", missing)),
-		"проверьте feed/arch — нужные пакеты не доступны под эту платформу"));
+		facts.uplink === false
+			? "у роутера нет интернета — вставьте кабель в порт WAN или подключитесь к Wi-Fi и повторите проверку"
+			: "пакеты не скачиваются — проверьте, что интернет на роутере работает; если работает, их нет для этой версии OpenWrt"));
 
 	// конфликт LAN/WAN — только если обе подсети известны (иначе нечего сравнивать)
 	if (facts.lan_cidr && facts.wan_cidr) {
 		let clash = cidr_overlap(facts.lan_cidr, facts.wan_cidr);
 		push(checks, check("lan_wan", !clash,
 			sprintf("LAN %s / WAN %s", facts.lan_cidr, facts.wan_cidr),
-			"LAN и WAN пересекаются — смените подсеть LAN, иначе потеряете доступ"));
+			"адреса роутера совпали с сетью, откуда приходит интернет — смените адрес роутера"));
 	}
 
 	let failed = 0, hard_failed = 0, soft_failed = 0;
@@ -179,6 +185,7 @@ function evaluate(facts, req) {
 		hard_failed: hard_failed, soft_failed: soft_failed,
 		overridable: (hard_failed == 0 && soft_failed > 0),
 		checks: checks,
+		vless: facts.vless ?? null,
 	};
 }
 
@@ -218,4 +225,4 @@ function render_report(report, allow_soft) {
 	return out;
 }
 
-export { default_requirements, cmp_version, cidr_overlap, suggest_lan, valid_lan_ip, evaluate, soft_failed_ids, render_report };
+export { default_requirements, cmp_version, cidr_overlap, suggest_lan, valid_lan_ip, lan_move_error, evaluate, soft_failed_ids, render_report };

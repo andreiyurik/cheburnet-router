@@ -2,7 +2,7 @@
 //   ucode -R engine/steps/vpn/tests/test_vpn.uc
 
 import { test, eq, ok, deep_eq, summary } from "../../../lib/assert.uc";
-import { parse_awg_conf, split_endpoint, build_vpn_plan, build_arm_ops, owned_sections,
+import { parse_awg_conf, build_check_conf, split_endpoint, build_vpn_plan, build_arm_ops, owned_sections,
          route_sections, unsupported_awg_opts } from "../vpn.uc";
 
 // Типовой .conf с обфускацией и PSK (значения-заглушки, не настоящие ключи).
@@ -312,6 +312,15 @@ test("build_vpn_plan: два [Peer] → берётся первый (типов�
 	ok(plan.ok);
 	ok(has(plan.setup, "set network.awg0_peer.public_key='first='"));
 	ok(!has(plan.setup, "set network.awg0_peer.public_key='second='"));
+});
+
+test("проверочный конфиг: ключи и обфускация на месте, маршрутов и адресов нет, пакеты мимо туннеля", () => {
+	let conf = "[Interface]\nPrivateKey = PRIV\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1\nMTU = 1280\nJc = 7\nS3 = 46\nH1 = 5-9\nRandomTrailers = on\n"
+		+ "[Peer]\nPublicKey = PUB\nPresharedKey = PSK\nEndpoint = h.example.com:5182\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25-35\n";
+	let out = build_check_conf(parse_awg_conf(conf), "0x1");
+	for (let line in [ "PrivateKey = PRIV", "FwMark = 0x1", "Jc = 7", "S3 = 46", "H1 = 5-9", "RandomTrailers = on", "PresharedKey = PSK", "Endpoint = h.example.com:5182", "PersistentKeepalive = 1" ])
+		ok(index(split(out, "\n"), line) >= 0, line);
+	for (let name in [ "Address", "DNS", "MTU" ]) ok(index(out, name) < 0, name);
 });
 
 exit(summary());

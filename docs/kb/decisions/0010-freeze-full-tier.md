@@ -2,11 +2,13 @@
 title: "ADR 0010 — Заморозка Full-тира (VLESS+Reality, sing-box)"
 tags: [decision, adr, protocols, maintenance]
 aliases: [0010-freeze-full-tier, freeze-full-tier, reality-final]
-status: accepted
+status: superseded in part by 0011
 date: 2026-10-21
 ---
 
 # ADR 0010 — Заморозка Full-тира (VLESS+Reality, sing-box)
+
+> [!note] VLESS вернулся на Xray — [[0011-vless-xray]] (2026-12-23). Заморозка sing-box и Hysteria2 в силе.
 
 > [!info] Статус: принято · вслед за [[0009-freeze-hysteria2|Hysteria2]] заморожен весь Full-тир:
 > VLESS+Reality и sing-box. Код — в теге **`reality-final`** и ветке **`archive/reality`**. В продукте

@@ -64,20 +64,31 @@ const freshProfiles = () => ({ profiles: [{ id: 'p1', name: 'Германия' }
   active: 'p1', auto: false, next: 3, last_switch: null });
 let prof = freshProfiles();
 let failoverFails = false; // отказ set_failover — галочка обязана вернуться
+const WPA2 = 'psk2';
+const NETWORKS = [
+  { ssid: 'Соседи', bands: { '2g': { signal: -45, security: WPA2 }, '5g': { signal: -58, security: WPA2 } } },
+  { ssid: 'Дача', bands: { '2g': { signal: -70, security: WPA2 } } },
+  { ssid: 'Кафе', bands: { '5g': { signal: -62, security: 'none' } } },
+  { ssid: 'Офис', bands: { '5g': { signal: -50, security: null } } },
+];
 const freshLive = () => ({
   mode: 'home', paused: false, dnsUp: true, dohUp: true, imported: 0, provider: 'adguard',
   repairs: true, fail: {}, offline: false, sessionDead: false, wireless: true, bgPolls: 2,
+  uplink: { active: 'cable', can_wifi: true, wifi: null }, networks: NETWORKS, scanFails: false,
+  lan: { ip: '192.168.1.1', wan: '10.0.0.5/24', conflict: false },
+  subscription: ['🇳🇱 Амстердам', '🇵🇱 Варшава', 'Fast'], subscriptionError: '', subscribed: false, dead: [], pausedAuto: false, portal: false,
+  vless: { ok: true, reason: null }, installReason: 'health',
 });
 let live = freshLive();
 const profView = () => ({
-  profiles: prof.profiles.map((p) => ({ ...p, active: protocol === 'awg' && p.id === prof.active })),
-  active: prof.active, auto: prof.auto, max: 16, last_switch: prof.last_switch,
+  profiles: prof.profiles.map((p) => ({ protocol: 'awg', ...p, active: p.id === prof.active && (p.protocol ?? 'awg') === protocol })),
+  active: prof.active, auto: prof.auto, open: prof.open === true, home: prof.home ?? null, max: 32, subscription: live.subscribed ? { host: 'sub.example.com' } : null, last_switch: prof.last_switch,
 });
 
 const ADMIN_METHODS = new Set([
   'pause_protection', 'resume_protection',
   'set_mode', 'update_list', 'service_restart', 'set_dns_provider',
-  'replace_awg_conf', 'switch_to_awg', 'factory_reset',
+  'replace_conf', 'switch_to_awg', 'factory_reset',
   // Диагностика — read, но admin: даже вычищенная, она раскрывает топологию и логи.
   'diagnostics',
   // install_token — тем более admin: токен и есть признак «это владелец» на пути установки.
@@ -85,6 +96,8 @@ const ADMIN_METHODS = new Set([
   // Свой список — admin в обе стороны (rpcd-acl.json: get_domains в read, set_domains в write):
   // он говорит о привычках дома, поэтому не отдаётся без сессии.
   'get_domains', 'set_domains',
+  'check_profile', 'set_open_fallback', 'set_subscription', 'refresh_subscription', 'delete_subscription',
+  'set_lan_ip', 'uplink_scan', 'uplink_join', 'uplink_leave',
   'list_profiles', 'add_profile', 'rename_profile', 'update_profile_conf', 'delete_profile',
   'order_profiles', 'activate_profile', 'set_failover',
 ]);
@@ -105,8 +118,9 @@ function ubusReply(method, args, session) {
       return [0, {
         installed,
         installing,
+        uplink: live.uplink,
         wireless_present: live.wireless,
-        paused: live.paused,
+        paused: live.paused, paused_auto: live.paused && live.pausedAuto === true,
         dns_providers: PROVIDERS,
         dns_provider: live.provider,
         dns_provider_desc: PROVIDERS.find((p) => p.id === live.provider),
@@ -125,8 +139,17 @@ function ubusReply(method, args, session) {
         }),
       }];
     // Фоновые операции панели: старт → done за 2 поллинга, исход по bgResult.
+    case 'setup_scan':
+    case 'setup_join':
+      if (args.token !== token) return [0, { error: 'неверный install-токен' }];
+      bg = { polls: 0, method, args };
+      lastBg = { method, args };
+      return [0, { status: 'started', pid: 555 }];
+    case 'uplink_scan':
+    case 'uplink_join':
+    case 'uplink_leave':
     case 'switch_to_awg':
-    case 'replace_awg_conf':
+    case 'replace_conf':
       bg = { polls: 0, method, args };
       lastBg = { method, args };
       return [0, { status: 'started', pid: 111 }];
@@ -161,7 +184,8 @@ function ubusReply(method, args, session) {
     }
     case 'set_mode':
       live.mode = args.mode;
-      return [0, { status: 'ok', mode: args.mode }];
+      if (args.mode === 'travel' && live.pausedAuto) live.paused = live.pausedAuto = false;
+      return [0, { status: 'ok', mode: args.mode, paused: live.paused }];
     case 'pause_protection':
       live.paused = true;
       return [0, { status: 'ok', paused: true }];
@@ -194,7 +218,7 @@ function ubusReply(method, args, session) {
       return [0, profView()];
     case 'add_profile':
       if (prof.profiles.some((p) => p.name === args.name)) return [0, { error: `сервер «${args.name}» уже есть` }];
-      prof.profiles.push({ id: `p${prof.next++}`, name: args.name });
+      prof.profiles.push({ id: `p${prof.next++}`, name: args.name, protocol: args.conf.startsWith('vless://') ? 'vless' : 'awg' });
       return [0, profView()];
     case 'delete_profile':
       if (args.id === prof.active) return [0, { error: 'этот сервер сейчас подключён — сначала переключитесь на другой' }];
@@ -202,6 +226,13 @@ function ubusReply(method, args, session) {
       return [0, profView()];
     case 'order_profiles':
       prof.profiles = args.ids.map((id) => prof.profiles.find((p) => p.id === id));
+      return [0, profView()];
+    case 'check_profile':
+      return [0, { alive: !(live.dead ?? []).includes(args.id) }];
+    case 'set_open_fallback':
+      if (failoverFails) return [0, { error: 'не удалось записать' }];
+      prof.open = args.enabled;
+      if (!args.enabled && live.pausedAuto) live.paused = live.pausedAuto = false;
       return [0, profView()];
     case 'set_failover':
       if (failoverFails) return [0, { error: 'не удалось сохранить' }];
@@ -212,7 +243,27 @@ function ubusReply(method, args, session) {
       lastBg = { method, args };
       return [0, { status: 'started', pid: 333 }];
     case 'check_lan_conflict':
-      return [0, { conflict: false }];
+      return [0, { conflict: live.lan.conflict, lan_ip: live.lan.ip, lan_cidr: `${live.lan.ip}/24`, wan_cidr: live.lan.wan, suggest_ip: '192.168.2.1' }];
+    case 'setup_subscription':
+      if (args.token !== token) return [0, { error: 'неверный install-токен' }];
+      if (live.subscriptionError) return [0, { error: live.subscriptionError }];
+      return [0, { servers: live.subscription, skipped: 1 }];
+    case 'set_subscription':
+    case 'refresh_subscription':
+      bg = { polls: 0, method, args };
+      lastBg = { method, args };
+      return [0, { status: 'started', pid: 335 }];
+    case 'delete_subscription':
+      live.subscribed = false;
+      prof.profiles = prof.profiles.filter((p) => !p.sub);
+      return [0, profView()];
+    case 'apply_lan_ip':
+      if (args.token !== token) return [0, { error: 'неверный install-токен' }];
+    case 'set_lan_ip':
+      if (!/^192\.168\.\d+\.\d+$/.test(args.ip)) return [0, { error: 'адрес должен быть вида 192.168.X.Y, например 192.168.2.1' }];
+      live.lan = { ...live.lan, ip: args.ip, conflict: false };
+      lastBg = { method, args };
+      return [0, { status: 'applied', new_ip: args.ip }];
     case 'preflight':
       // Слабое железо: провалены ТОЛЬКО soft-проверки (флеш/RAM) → движок отдаёт overridable,
       // мастер предлагает установку на свой страх и риск.
@@ -234,7 +285,18 @@ function ubusReply(method, args, session) {
             { id: 'ram', ok: false, severity: 'soft', detail: 'RAM ≈ 60 МБ', fix: 'нужно ≥ 112 МБ' },
           ],
         }];
+      if (live.lan.conflict)
+        return [0, {
+          passed: false, total: 6, failed: 1, hard_failed: 1, soft_failed: 0, overridable: false,
+          checks: [{ id: 'lan_wan', ok: false, severity: 'hard', detail: `LAN 192.168.1.1/24 / WAN ${live.lan.wan}`, fix: 'смените адрес роутера' }],
+        }];
+      if (!live.uplink.active || live.portal)
+        return [0, {
+          passed: false, total: 6, failed: 1, hard_failed: 1, soft_failed: 0, overridable: false,
+          checks: [{ id: 'deps', ok: false, severity: 'hard', detail: 'зависимости не скачать', fix: 'у роутера нет интернета' }],
+        }];
       return [0, {
+        vless: live.vless,
         passed: true, total: 6, failed: 0, hard_failed: 0, soft_failed: 0, overridable: false,
         checks: [
           { id: 'arch', ok: true, severity: 'hard', detail: 'arch = aarch64' },
@@ -256,13 +318,27 @@ function ubusReply(method, args, session) {
         bg.polls += 1;
         if (bg.polls < live.bgPolls) return [0, { done: false, step: bg.method, log: `${bg.method}…` }];
         const op = bg; bg = null;
+        if (op.method.endsWith('_scan'))
+          return [0, live.scanFails ? { done: true, result: 'fail', log: '' } : { done: true, result: 'ok', log: JSON.stringify({ networks: live.networks }) }];
         if (bgResult === 'ok') {
           // Сброс возвращает роутер в ненастроенное состояние — как на живой системе.
           if (op.method === 'factory_reset') installed = false;
           // switch_to_<id> → активным становится <id>.
           const sw = op.method.match(/^switch_to_(.+)$/);
           if (sw) protocol = sw[1];
-          if (op.method === 'activate_profile') prof.active = op.args.id;
+          if (op.method === 'activate_profile') {
+            prof.active = op.args.id;
+            protocol = prof.profiles.find((p) => p.id === op.args.id).protocol ?? 'awg';
+          }
+          if (op.method.endsWith('_subscription')) {
+            live.subscribed = true;
+            for (const name of live.subscription)
+              if (!prof.profiles.some((p) => p.name === name)) prof.profiles.push({ id: `p${prof.next++}`, name, protocol: 'vless', sub: name });
+          }
+          if (op.method.endsWith('_join'))
+            live.uplink = { ...live.uplink, active: live.uplink.active ?? 'wifi', wifi: { ssid: op.args.ssid, band: op.args.band } };
+          if (op.method === 'uplink_leave') live.uplink = { ...live.uplink, wifi: null };
+          if (bgReason) return [0, { done: true, result: 'ok', reason: bgReason, step: 'готово', log: '' }];
           return [0, { done: true, result: 'ok', step: 'готово', log: `${op.method}: ok` }];
         }
         return [0, { done: true, result: 'fail', reason: bgReason, step: op.method,
@@ -276,7 +352,7 @@ function ubusReply(method, args, session) {
         return [0, { done: false, step: 'health-check', log: 'проверка связи через туннель…' }];
       installing = false;
       if (failHealth)
-        return [0, { done: true, result: 'fail', reason: 'health', step: 'health-check',
+        return [0, { done: true, result: 'fail', reason: live.installReason, step: 'health-check',
                      log: 'install: откат — health-check не пройден\ninstall: откат выполнен' }];
       installed = true;
       token = null;

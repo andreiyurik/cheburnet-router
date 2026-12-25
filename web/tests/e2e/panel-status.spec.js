@@ -63,7 +63,7 @@ test('«Починить» не помогло: честный ответ и п�
   await expect(async () => {
     await page.clock.runFor(5_000);
     await expect(page.getByText('Не помогло', { exact: false })).toBeVisible({ timeout: 100 });
-  }).toPass({ timeout: 20_000 });
+  }).toPass({ timeout: 20_000, intervals: [50] });
   await page.getByRole('link', { name: 'Выбрать другой сервер' }).click();
   await expect(page.getByRole('heading', { name: 'Сервер', exact: true })).toBeVisible();
 });

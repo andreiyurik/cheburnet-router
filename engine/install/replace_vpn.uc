@@ -8,7 +8,8 @@
 
 import { stdin } from "fs";
 import { sh, run_stdin } from "../lib/proc.uc";
-import { fresh_handshake } from "./install.uc";
+import { fresh_handshake, conf_protocol } from "./install.uc";
+import { probe, save_backup, restore_backup, drop_backup } from "../steps/xray/runtime.uc";
 import { commit_conf } from "../profiles/store.uc";
 
 let SELF = sourcepath(0, true);
@@ -18,6 +19,29 @@ let conf = stdin.read("all") ?? "";
 let pi = index(ARGV, "--profile");
 let profile = (pi >= 0 && pi + 1 < length(ARGV)) ? ARGV[pi + 1] : null;
 let auto_switch = index(ARGV, "--auto") >= 0;
+
+function wait_probe(seconds) {
+	let deadline = time() + seconds;
+	for (let i = 0; i < 10 && time() < deadline; i++) {
+		if (probe().ok) return true;
+		sh("sleep 2");
+	}
+	return false;
+}
+
+if (conf_protocol(conf) == "vless") {
+	save_backup();
+	let applied = run_stdin(sprintf("ucode -R %s/steps/xray/apply.uc --conf-only", ENGINE), conf) == 0;
+	if (applied && wait_probe(30)) {
+		drop_backup();
+		commit_conf(conf, profile, auto_switch);
+		print("replace_vpn: новый сервер VLESS отвечает\n");
+		exit(0);
+	}
+	warn("replace_vpn: новый сервер VLESS не ответил — возвращаю прежний\n");
+	restore_backup();
+	exit(1);
+}
 
 // --- 1. snapshot (старый network вернётся restore'ом при сбое) ---
 sh(sprintf("ucode -R %s/rollback/snapshot.uc save", ENGINE));

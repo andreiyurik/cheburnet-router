@@ -5,7 +5,7 @@
 // ни T3b (нет браузера). Happy-path: preflight → setup → confirm →
 // installing → панель управления.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, VLESS_LINK } from './fixtures.js';
 
 const AWG_CONF = `[Interface]
 PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
@@ -88,26 +88,78 @@ test('мастер: перезагрузка страницы во время у
   await expect(page.getByText('Готово! Роутер настроен')).toBeVisible({ timeout: 15_000 });
 });
 
-// Full-тир заморожен (ADR 0010): выбора туннеля в мастере нет — сразу поле .conf AmneziaWG, на любом железе.
-test('мастер: выбора протокола нет, установка уходит с protocol=awg', async ({ page, request }) => {
-  await page.goto('/cheburnet/?token=TESTTOKEN');
-  await page.getByRole('button', { name: 'Продолжить' }).click();
-
-  await expect(page.getByText('Каким туннелем пользоваться')).toHaveCount(0);
-  await expect(page.getByRole('radio', { name: /Протокол:/ })).toHaveCount(0);
-  await page.getByLabel('VPN-конфиг').fill(AWG_CONF);
+async function fillRest(page) {
   await page.getByLabel('Пароль администратора (root)').fill('secret-pass-1');
   await page.getByLabel('Повторите пароль').fill('secret-pass-1');
   await page.getByLabel('Имя сети (SSID)').fill('TestWifi');
   await page.getByLabel('Пароль Wi-Fi').fill('wifi-pass-1');
+}
+
+test('мастер: AmneziaWG выбран сразу, уходит только его конфиг', async ({ page, request }) => {
+  await page.goto('/cheburnet/?token=TESTTOKEN');
+  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await expect(page.getByRole('radio', { name: /^AmneziaWG/ })).toBeChecked();
+  await page.getByLabel('VPN-конфиг').fill(AWG_CONF);
+  await fillRest(page);
   await page.getByRole('button', { name: 'Далее' }).click();
   await page.getByRole('button', { name: 'Установить' }).click();
   await expect(page.getByText('Готово! Роутер настроен')).toBeVisible({ timeout: 15_000 });
-
   const args = await (await request.get('/__last-install')).json();
   expect(args.protocol).toBe('awg');
-  expect(Object.keys(args).filter((k) => k.endsWith('_conf'))).toEqual(['awg_conf']);
+  expect(args.awg_conf).toContain('[Interface]');
+  expect(args).not.toHaveProperty('vless_link');
 });
+
+test('мастер: VLESS — ссылка вместо файла, «Назад» помнит выбор', async ({ page, request }) => {
+  await page.goto('/cheburnet/?token=TESTTOKEN');
+  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await page.getByRole('radio', { name: /VLESS/ }).check();
+  await expect(page.getByRole('button', { name: 'Загрузить файл .conf' })).toHaveCount(0);
+  await fillRest(page);
+  await page.getByLabel('Ссылка VLESS или подписка').fill('trojan://p@h.example:443');
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await expect(page.getByText('Нужна ссылка одного сервера', { exact: false }).first()).toBeVisible();
+  await page.getByLabel('Ссылка VLESS или подписка').fill(VLESS_LINK);
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await expect(page.getByText('VLESS → vpn.example.com:443')).toBeVisible();
+  await expect(page.getByText('11111111-2222')).toHaveCount(0);
+  await page.getByRole('button', { name: /Назад/ }).click();
+  await expect(page.getByRole('radio', { name: /VLESS/ })).toBeChecked();
+  await expect(page.getByLabel('Ссылка VLESS или подписка')).toHaveValue(VLESS_LINK);
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await page.getByRole('button', { name: 'Установить' }).click();
+  await expect(page.getByText('Загрузка компонента VLESS', { exact: false })).toBeVisible();
+  await expect(page.getByText('Готово! Роутер настроен')).toBeVisible({ timeout: 15_000 });
+  const args = await (await request.get('/__last-install')).json();
+  expect([args.protocol, args.vless_link]).toEqual(['vless', VLESS_LINK]);
+  expect(args).not.toHaveProperty('awg_conf');
+});
+
+test('мастер: слабому роутеру VLESS недоступен, причина рядом', async ({ page, request }) => {
+  await request.post('/__set', { data: { vless: { ok: false, reason: 'space' } } });
+  await page.goto('/cheburnet/?token=TESTTOKEN');
+  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await expect(page.getByRole('radio', { name: /VLESS/ })).toBeDisabled();
+  await expect(page.getByText('на роутере мало места', { exact: false })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^AmneziaWG/ })).toBeChecked();
+});
+
+for (const [reason, text] of [['component:download', 'Не удалось скачать компонент для VLESS'], ['step:xray', 'Ссылка VLESS не принята'],
+  ['health:tunnel:fetch', 'VPN-сервер не ответил']]) {
+  test(`мастер: VLESS не установился (${reason}) — адресная причина`, async ({ page, request }) => {
+    await request.post('/__fail-health');
+    await request.post('/__set', { data: { installReason: reason } });
+    await page.goto('/cheburnet/?token=TESTTOKEN');
+    await page.getByRole('button', { name: 'Продолжить' }).click();
+    await page.getByRole('radio', { name: /VLESS/ }).check();
+    await page.getByLabel('Ссылка VLESS или подписка').fill(VLESS_LINK);
+    await fillRest(page);
+    await page.getByRole('button', { name: 'Далее' }).click();
+    await page.getByRole('button', { name: 'Установить' }).click();
+    await expect(page.getByText(text, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('.conf')).toHaveCount(0);
+  });
+}
 
 test('мастер: health-check не прошёл → адресная диагностика «VPN-сервер не ответил»', async ({ page, request }) => {
   // Мок переключается в режим «движок откатился по health» — UI должен сказать про VPN-сервер

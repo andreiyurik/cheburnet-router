@@ -9,11 +9,13 @@ import { stdin, readfile, writefile, unlink, access } from "fs";
 import { sh, run_stdin } from "../lib/proc.uc";
 import { enabled_steps, snapshot_scope, dirty_steps, decide_outcome,
          tunnel_info, disabled_tunnels, default_protocol, handshake_state,
-         uses_singbox, tunnel_conf } from "./install.uc";
+         uses_singbox, uses_xray, tunnel_conf } from "./install.uc";
+import { configured as xray_configured, probe as xray_probe, save_backup as save_xray, restore_backup as restore_xray,
+         drop_backup as drop_xray } from "../steps/xray/runtime.uc";
 import { detect_wan, wait_wan_default } from "../lib/wan.uc";
 import { evaluate, soft_failed_ids } from "../preflight/preflight.uc";
 import { config_path as sb_config_path } from "../steps/singbox/singbox.uc";
-import { commit_conf } from "../profiles/store.uc";
+import { commit_conf, adopt_subscription } from "../profiles/store.uc";
 
 let SELF = sourcepath(0, true);
 let ENGINE = SELF + "/..";              // engine/
@@ -58,10 +60,40 @@ function step_stdin(s, cfg) {
 	return "{}";
 }
 
+function component(args) {
+	return sh(sprintf("sh %s/steps/xray/component.sh %s 2>&1; echo rc=$?", ENGINE, args ?? ""));
+}
+
+function component_ok(out) {
+	return match(out, /rc=0[[:space:]]*$/) != null;
+}
+
+function active_step() {
+	let raw = readfile(ETC_CHEBURNET + "/install.json.prev"), prev;
+	try { prev = json(raw ?? ""); } catch (e) { return null; }
+	return prev.paused === true ? null : tunnel_info(prev.protocol ?? default_protocol()).step;
+}
+
+function ensure_component() {
+	if (component_ok(component("--ready"))) return null;
+	set_step("xray-download");
+	let step = component_ok(component("--online")) ? null : active_step();
+	if (step) {
+		print("install: туннель молчит — скачиваю компонент напрямую\n");
+		sh(step_cmd(step, " --disarm >/dev/null 2>&1"));
+	}
+	let out = component();
+	print(replace(out, /rc=[0-9]+[[:space:]]*$/, ""));
+	if (step) sh(step_cmd(step, " --arm >/dev/null 2>&1"));
+	if (component_ok(out)) return null;
+	return match(out, /component:[a-z]+/)?.[0] ?? "component:download";
+}
+
 // tunnel_ok(cfg, iface) → { ok, reason }. Одна проба готовности туннеля (без ожидания): latest-handshakes,
 // готово только на "up" — "none" (awg0 только что применялся, интерфейса ещё нет) НЕ считаем готовностью,
 // иначе commit ловил бы мёртвую установку. Ставится только AWG (Full-тир заморожен) — reason всегда null.
 function tunnel_ok(cfg, iface) {
+	if (uses_xray(cfg.protocol)) return xray_probe();
 	let up = handshake_state(sh(sprintf("awg show %s latest-handshakes 2>/dev/null", iface))) == "up";
 	return { ok: up, reason: null };
 }
@@ -79,7 +111,8 @@ function dns_ok() {
 function healthcheck(cfg, tunnel_applied) {
 	let iface = cfg.routing_opts.tunnel_if ?? tunnel_info(cfg.protocol ?? default_protocol()).tunnel_if;
 	let dns = false, tun = !tunnel_applied, tun_reason = null; // туннель-шаг не применялся → его здоровье не требуем
-	for (let i = 0; i < 15; i++) {
+	let deadline = time() + (uses_xray(cfg.protocol) ? 45 : 600);
+	for (let i = 0; i < 15 && time() < deadline; i++) {
 		if (!dns) dns = dns_ok();
 		if (!tun) {
 			let t = tunnel_ok(cfg, iface);
@@ -96,8 +129,11 @@ function healthcheck(cfg, tunnel_applied) {
 // + снять правила грязных шагов (safe-fail). Зовётся отсюда (упавшая установка) и ubus-слоем
 // через `run.uc --rollback` (отмена установки) — знание «как откатывать» не дрейфует по слоям.
 function rollback_all(steps, cfg) {
-	sh(sprintf("ucode -R %s/rollback/snapshot.uc restore", ENGINE));
 	let dirty = dirty_steps(steps);
+	if ("xray" in dirty) sh(step_cmd("xray", " --teardown >/dev/null 2>&1"));
+	sh(sprintf("ucode -R %s/rollback/snapshot.uc restore", ENGINE));
+	dirty = filter(dirty, (name) => name != "xray");
+	restore_xray();
 	for (let i = 0; i < length(dirty); i++)
 		run_stdin(step_cmd(dirty[i], " --teardown"), step_stdin({ name: dirty[i], needs: "domains" }, cfg));
 
@@ -127,7 +163,7 @@ function rollback_all(steps, cfg) {
 function reapply_data_plane() {
 	// ШРАМ (аудит): сразу после network restart WAN ещё на DHCP → reapply выходил с кодом 2, и
 	// kill-switch с hotplug-хуком не возвращались до тика сторожа (до 5 мин).
-	wait_wan_default(20);
+	wait_wan_default(45);
 	if (int(trim(sh(sprintf("ucode -R %s/install/reapply.uc >/dev/null 2>&1; echo $?", ENGINE)))) != 0)
 		warn("install: не удалось вернуть firewall прежней системы — примените режим заново в панели\n");
 }
@@ -244,6 +280,18 @@ sh(sprintf("ucode -R %s/rollback/snapshot.uc save", ENGINE));
 // а изменения шагов оставались — откатить было нечем. Сбрасываем на флеш ДО первого изменения.
 sh("sync");
 
+if (uses_xray(protocol) && index(cfg.disable ?? [], tinfo.step) < 0) {
+	let missing = ensure_component();
+	if (missing) {
+		sh(sprintf("ucode -R %s/rollback/snapshot.uc commit", ENGINE));
+		unlink(PENDING);
+		restore_cfg_truth();
+		set_reason(missing);
+		warn(sprintf("install: компонент для VLESS не установлен (%s) — изменений нет\n", missing));
+		exit(1);
+	}
+}
+
 // Legacy Full-тир (уход с Reality/Hysteria2 на AWG): config.json бэкапим ДО teardown'ов — uci-snapshot внешний файл не покрывает, а
 // teardown удаляет его безвозвратно. Возврат — в rollback_all; на commit зачищается ниже.
 if (access(SB_CONF))
@@ -253,8 +301,10 @@ if (access(SB_CONF))
 // держат свой default-маршрут и конфликтуют. Снимок выше (network в scope) вернёт при откате.
 // Идемпотентно: не был установлен → no-op. vpn/singbox поддерживают --teardown.
 // sing-box без config.json (чистая AWG-установка) не снимаем: нечего.
+save_xray();
+let present = { singbox: access(SB_CONF), xray: xray_configured(), vpn: true };
 for (let i = 0; i < length(tunnel_disable); i++)
-	if (tunnel_disable[i] != "singbox" || access(SB_CONF))
+	if (present[tunnel_disable[i]])
 		run_stdin(step_cmd(tunnel_disable[i], " --teardown"), "");
 
 // --- 3. шаги по порядку (fail-fast) ---
@@ -296,8 +346,10 @@ if (outcome.action == "commit") {
 	unlink(PENDING);
 	// AWG-сервер подтверждён health-check'ом — запоминаем его профилем (engine/profiles): к нему
 	// можно будет вернуться из панели, и автосмена знает, с какого сервера начинать перебор.
-	if (tunnel_applied && protocol == "awg" && cfg.awg_conf)
-		commit_conf(cfg.awg_conf, cfg.profile_id, false);
+	if (tunnel_applied && cfg.subscription)
+		cfg.profile_id = adopt_subscription(cfg.subscription);
+	if (tunnel_applied && length(tunnel_conf(protocol, cfg)))
+		commit_conf(tunnel_conf(protocol, cfg), cfg.profile_id, false);
 	// Сторож: с этого момента роутер живёт годами сам, и раз в 5 минут кто-то должен смотреть,
 	// на месте ли data-plane (engine/watchdog). Ставим ТОЛЬКО на успешном пути — на откате
 	// сторожить нечего.
@@ -332,6 +384,7 @@ if (outcome.action == "commit") {
 	// токен ОСТАЁТСЯ, чтобы пользователь исправил данные и повторил тем же токеном без bootstrap.
 	unlink(ETC_CHEBURNET + "/install-token");
 	unlink(ETC_CHEBURNET + "/install.json.prev"); // бэкап прежнего cfg больше не нужен
+	drop_xray();
 	unlink(SB_CONF + ".prev");                    // и бэкап прежнего config.json (Full-тир)
 	printf("install: успешно — %s\n", outcome.reason);
 	exit(0);

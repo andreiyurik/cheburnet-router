@@ -8,15 +8,17 @@
 const SSID_MIN = 1, SSID_MAX = 32;  // IEEE 802.11 SSID: 1..32 байта
 const KEY_MIN = 8,  KEY_MAX = 63;   // WPA-PSK passphrase: 8..63 символа
 
-// q(s) — значение в одинарных кавычках для `uci batch`: ' → '\'' (как в shell). SSID и пароль —
+// quote(s) — значение в одинарных кавычках для `uci batch`: ' → '\'' (как в shell). SSID и пароль —
 // свободный ввод пользователя; без экранирования кавычка внутри значения разорвала бы строку batch.
-function q(s) {
+function quote(s) {
 	return "'" + replace(s ?? "", "'", "'\\''") + "'";
 }
 
 // validate_wifi(ssid, key) → { ok, errors }. Граница доверия: длины в пределах стандарта.
 function validate_wifi(ssid, key) {
 	let errors = [];
+	if (match(`${ssid ?? ""}${key ?? ""}`, /[[:cntrl:]]/))
+		push(errors, "имя и пароль Wi-Fi: без переносов строк и служебных символов");
 	if (type(ssid) != "string" || length(ssid) < SSID_MIN || length(ssid) > SSID_MAX)
 		push(errors, sprintf("SSID: %d..%d символов", SSID_MIN, SSID_MAX));
 	if (type(key) != "string" || length(key) < KEY_MIN || length(key) > KEY_MAX)
@@ -32,6 +34,7 @@ function build_wifi_plan(ifaces, opts) {
 	let enc = o.encryption ?? "sae-mixed";
 	let sae = (substr(enc, 0, 3) == "sae");
 	let pmf = sae ? (o.pmf ?? "1") : null;
+	let parked = (name) => name in (o.parked ?? []);
 
 	let v = validate_wifi(o.ssid, o.key);
 	if (!v.ok)
@@ -43,16 +46,19 @@ function build_wifi_plan(ifaces, opts) {
 	let teardown = [], setup = [];
 	for (let i = 0; i < length(ifaces); i++) {
 		let s = ifaces[i];
-		push(setup, sprintf("set wireless.%s.ssid=%s", s, q(o.ssid)));
+		push(setup, sprintf("set wireless.%s.ssid=%s", s, quote(o.ssid)));
 		push(setup, sprintf("set wireless.%s.encryption='%s'", s, enc));
-		push(setup, sprintf("set wireless.%s.key=%s", s, q(o.key)));
+		push(setup, sprintf("set wireless.%s.key=%s", s, quote(o.key)));
 		if (pmf)
 			push(setup, sprintf("set wireless.%s.ieee80211w='%s'", s, pmf));
 		else
 			push(teardown, sprintf("delete wireless.%s.ieee80211w", s));
-		push(setup, sprintf("set wireless.%s.disabled='0'", s));
+		if (parked(s))
+			push(setup, sprintf("set wireless.%s.disabled='1'", s), sprintf("set wireless.%s.cheburnet_parked='1'", s));
+		else
+			push(setup, sprintf("set wireless.%s.disabled='0'", s));
 	}
 	return { ok: true, errors: [], teardown: teardown, setup: setup, applied: true };
 }
 
-export { validate_wifi, build_wifi_plan };
+export { quote, validate_wifi, build_wifi_plan };

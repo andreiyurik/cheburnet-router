@@ -28,6 +28,9 @@ POSIX_FILES=(
     engine/run-tests.sh
     package/cheburnet/files/rpcd-cheburnet.sh
     package/cheburnet/files/hotplug-recover.sh
+    package/cheburnet/files/hotplug-usb.sh
+    tests/qemu/uplink-guest.sh
+    tests/qemu/vless-guest.sh
     tests/poc/split-routing-netns.sh
     tests/netns/dataplane.sh
 )

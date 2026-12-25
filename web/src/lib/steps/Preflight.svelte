@@ -1,22 +1,36 @@
 <script>
+  import { untrack } from 'svelte';
   import { cheburnet } from '../ubus.js';
   import { softRisks, canOverride } from '../logic.js';
   import * as Card from '$lib/components/ui/card/index.js';
   import Button from '$lib/components/ui/button/button.svelte';
   import * as Alert from '$lib/components/ui/alert/index.js';
   import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
+  import Field from '$lib/components/Field.svelte';
+  import Input from '$lib/components/ui/input/input.svelte';
   import CheckList from '$lib/components/CheckList.svelte';
   import StatusIcon from '$lib/components/StatusIcon.svelte';
 
-  // onReady(acceptRisk): acceptRisk — soft-провалы приняты осознанно (Setup несёт флаг в install).
-  let { onReady } = $props();
+  let { onReady, uplink = null, token = $bindable(''), onRefresh } = $props();
+
+  async function connected() {
+    await onRefresh();
+    if (uplink?.active) await run();
+  }
+
+  async function recheck() {
+    loading = true;
+    await onRefresh().catch(() => {});
+    await run();
+  }
 
   let report = $state(null);
   let error = $state('');
   let loading = $state(true);
-  // Согласие на риск — намеренно отдельный чекбокс: красная кнопка не должна быть кликабельна
-  // одним движением, иначе она станет обычным путём вместо исключения.
   let riskAccepted = $state(false);
+
+  let offline = $state(untrack(() => !uplink?.active));
+  const needsInternet = $derived(!!uplink && (!uplink.active || (uplink.active === 'wifi' && offline)));
 
   const risks = $derived(softRisks(report));
   const overridable = $derived(canOverride(report));
@@ -35,6 +49,7 @@
     riskAccepted = false;
     try {
       report = await cheburnet('preflight');
+      offline = !!report.hard_failed;
     } catch (e) {
       error = e.message;
     } finally {
@@ -60,16 +75,13 @@
       <p class="text-muted-foreground">Проверяю…</p>
     {:else if error}
       <p class="text-destructive">Не удалось выполнить проверку: {error}</p>
-      <Button variant="outline" onclick={run}>Повторить</Button>
+      <Button variant="outline" onclick={recheck}>Повторить</Button>
     {:else if report}
       <CheckList items={checkItems} />
-
-      <!-- Легенда — рядом со списком, а не внутри текста ошибки: значки видны всегда, а объяснение
-           раньше появлялось только в одной из веток отказа. -->
       {#if !report.passed}
-        <p class="text-sm text-muted-foreground">
-          <span class="font-bold text-destructive">✗</span> обязательное — без этого пакеты не
-          установятся. <span class="font-bold text-warning">!</span> железо впритык — можно пережить.
+        <p data-slot="check-legend" class="text-sm text-muted-foreground">
+          {#if report.hard_failed}<span class="font-bold text-destructive">✗</span> обязательное: без этого не установить.{/if}
+          {#if report.soft_failed}<span class="font-bold text-warning">!</span> железо впритык, но поставить можно.{/if}
         </p>
       {/if}
 
@@ -81,12 +93,10 @@
             <Item.Description>Все {report.total} проверок пройдены.</Item.Description>
           </Item.Content>
         </Item.Root>
-        <Button size="lg" onclick={() => onReady(false)}>
+        <Button size="lg" onclick={() => onReady(false, report?.vless)}>
           Продолжить
         </Button>
       {:else if overridable}
-        <!-- Все провалы — «железо впритык»: установка возможна, но с оговорками. Сначала честно
-             объясняем каждый пункт и что можно сделать вместо риска, только потом красная кнопка. -->
         <div>
           <p class="font-display text-2xl text-warning">Роутер слабее рекомендуемого</p>
           <p class="text-muted-foreground">Ничего на роутере не менялось.</p>
@@ -117,12 +127,9 @@
           <span>Я понимаю: роутер слабее требуемого, стабильность не гарантируется, продолжаю на свой
             страх и риск.</span>
         </label>
-
-        <!-- Рискованное действие — отдельной большой кнопкой ВНИЗУ, а не рядом с безопасной:
-             случайный клик мимо «Перепроверить» не должен запускать установку. -->
-        <Button variant="outline" class="w-full" onclick={run}>Перепроверить</Button>
+        <Button variant="outline" class="w-full" onclick={recheck}>Перепроверить</Button>
         <Button variant="destructive" size="lg" class="w-full" disabled={!riskAccepted}
-                onclick={() => onReady(true)}>
+                onclick={() => onReady(true, report?.vless)}>
           Всё равно установить
         </Button>
       {:else}
@@ -133,8 +140,25 @@
         </div>
         <p>Строки с ✗ выше показывают, что не так и как это исправить. Исправили — нажмите
           «Перепроверить».</p>
-        <Button variant="outline" onclick={run}>Перепроверить</Button>
+        <Button variant="outline" onclick={recheck}>Перепроверить</Button>
       {/if}
     {/if}
   </Card.Content>
 </Card.Root>
+
+{#if needsInternet}
+  <section class="mt-6 flex flex-col gap-3.5" aria-label="Интернет для роутера">
+    <Field label="Код установки" hint="Напечатан в терминале после команды установки.">
+      <Input type="text" bind:value={token} />
+    </Field>
+    {#await import('../components/Uplink.svelte') then { default: Uplink }}
+      <Uplink {uplink} {token} wizard onChanged={connected} />
+    {/await}
+  </section>
+{:else if report}
+  <div class="mt-6">
+    {#await import('../components/LanAddress.svelte') then { default: LanAddress }}
+      <LanAddress bind:token wizard askCode />
+    {/await}
+  </div>
+{/if}

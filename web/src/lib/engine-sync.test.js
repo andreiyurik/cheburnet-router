@@ -38,8 +38,9 @@ describe('движок ↔ веб: реестр шагов установки', 
   // Сверяем ПОРЯДОК: подпоследовательность плана, состоящая из шагов STEPS, обязана идти в
   // порядке движка (сам движок исполняет STEPS по порядку реестра).
   it.each([
-    ['awg + Wi-Fi', { protocol: 'awg', ssid: 'Home' }, ['singbox']],
-    ['awg без Wi-Fi', { protocol: 'awg' }, ['singbox', 'wifi']],
+    ['awg + Wi-Fi', { protocol: 'awg', ssid: 'Home' }, ['singbox', 'xray']],
+    ['awg без Wi-Fi', { protocol: 'awg' }, ['singbox', 'xray', 'wifi']],
+    ['vless', { protocol: 'vless', ssid: 'Home' }, ['singbox', 'vpn']],
   ])('порядок шагов в плане «%s» совпадает с реестром движка', (_n, args, absent) => {
     const planned = installPlan(args).map((s) => s.id).filter((id) => engineSteps.includes(id));
     expect(planned).toEqual(engineSteps.filter((s) => !absent.includes(s)));
