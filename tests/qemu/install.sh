@@ -325,6 +325,60 @@ printf '%s' "$DIAG" | grep -q "Вырезано перед сохранение�
     || { echo "  ✗ пакет не сообщает, что именно вырезано"; exit 1; }
 echo "  ✓ пакет перечисляет вырезанные категории"
 
+echo
+echo "→ Пароли и Wi-Fi после установки, список сохраняемого при обновлении прошивки"
+vm_scp "$REPO_ROOT/package/cheburnet/files/cheburnet-setup.sh" /usr/sbin/cheburnet-setup
+vm_scp "$REPO_ROOT/package/cheburnet/files/upgrade-keep" /lib/upgrade/keep.d/cheburnet
+vm_ssh "cp /root/.ssh/authorized_keys /etc/dropbear/authorized_keys; chmod 600 /etc/dropbear/authorized_keys"
+vm_ssh "chmod +x /usr/sbin/cheburnet-setup
+touch /etc/config/wireless
+uci batch <<'EOF'
+set wireless.testradio=wifi-device
+set wireless.testradio.type='none'
+set wireless.testap=wifi-iface
+set wireless.testap.device='testradio'
+set wireless.testap.mode='ap'
+set wireless.testap.network='lan'
+set wireless.testguest=wifi-iface
+set wireless.testguest.device='testradio'
+set wireless.testguest.mode='ap'
+set wireless.testguest.network='guest'
+set wireless.testguest.ssid='Guest'
+commit wireless
+EOF
+mkdir -p /etc/cheburnet/profiles
+for f in install.json profiles.json profiles/p1.conf install-token install.pending; do [ -e /etc/cheburnet/\$f ] || echo test > /etc/cheburnet/\$f; done"
+root_hash() { vm_ssh "sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow"; }
+expect_eq() { [ "$2" = "$3" ] || { echo "  ✗ $1: «$2» вместо «$3»"; exit 1; }; echo "  ✓ $1"; }
+
+BEFORE="$(root_hash)"
+vm_ssh "ubus call cheburnet set_root_password '{\"password\":\"panel pass 1\"}'" | grep -q '"ok"' \
+    || { echo "  ✗ set_root_password не ответил ok"; exit 1; }
+PANEL="$(root_hash)"
+[ -n "$PANEL" ] && [ "$PANEL" != "$BEFORE" ] || { echo "  ✗ пароль root не изменился"; exit 1; }
+vm_ssh "ubus call session login '{\"username\":\"root\",\"password\":\"panel pass 1\"}'" | grep -q ubus_rpc_session \
+    || { echo "  ✗ новый пароль не пускает в панель"; exit 1; }
+echo "  ✓ пароль из панели сменён и пускает"
+
+vm_ssh "rm -f /tmp/cheburnet/done; ubus call cheburnet set_wifi '{\"ssid\":\"Panel Net\",\"key\":\"panel wifi 1\"}' >/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -f /tmp/cheburnet/done ] && break; sleep 1; done"
+expect_eq "Wi-Fi из панели" "$(vm_ssh 'uci get wireless.testap.ssid; uci get wireless.testap.key; cat /tmp/cheburnet/done' | tr '\n' '|')" "Panel Net|panel wifi 1|0|"
+expect_eq "гостевая сеть не тронута" "$(vm_ssh 'uci get wireless.testguest.ssid')" "Guest"
+
+printf 'ssh pass 1\nssh pass 1\nSsh Net\nssh "wifi" 1\nssh "wifi" 1\n' | vm_ssh cheburnet-setup > "$WORK/setup.out" 2>&1 \
+    || { echo "  ✗ cheburnet-setup"; cat "$WORK/setup.out"; exit 1; }
+expect_eq "cheburnet-setup: Wi-Fi" "$(vm_ssh 'uci get wireless.testap.ssid; uci get wireless.testap.key' | tr '\n' '|')" 'Ssh Net|ssh "wifi" 1|'
+vm_ssh "ubus call session login '{\"username\":\"root\",\"password\":\"ssh pass 1\"}'" | grep -q ubus_rpc_session \
+    || { echo "  ✗ cheburnet-setup: новый пароль не пускает"; exit 1; }
+echo "  ✓ cheburnet-setup: пароль роутера"
+
+KEPT="$(vm_ssh 'sysupgrade -l')"
+for f in install.json profiles.json profiles/p1.conf; do
+    printf '%s\n' "$KEPT" | grep -qx "/etc/cheburnet/$f" || { echo "  ✗ прошивка не сохранит $f"; exit 1; }
+done
+if printf '%s\n' "$KEPT" | grep -qE '/etc/cheburnet/install[-.](token|pending)'; then echo "  ✗ сохраняется токен или метка прерванной установки"; exit 1; fi
+echo "  ✓ настройки и серверы попадают в список sysupgrade, токен — нет"
+
 # ─── итог ────────────────────────────────────────────────────────────────────
 echo
 echo "✓ T3c pass — установка через apk и data-plane на реальных пакетах:"

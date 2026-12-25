@@ -4,7 +4,7 @@
 
 import { stdin, popen } from "fs";
 import { sh, uci_batch } from "../../lib/proc.uc";
-import { build_wifi_plan } from "./wifi.uc";
+import { build_wifi_plan, home_ifaces } from "./wifi.uc";
 
 let raw = trim(stdin.read("all") ?? "");
 if (substr(raw, 0, 1) != "{")
@@ -32,7 +32,8 @@ function option(section, name) {
 }
 function list_ifaces() {
 	let out = trim(sh("uci -q show wireless | awk -F'[.=]' '/=wifi-iface$/{print $2}'"));
-	return filter(length(out) > 0 ? split(out, /\n+/) : [], (s) => option(s, "mode") != "sta");
+	return home_ifaces(map(length(out) > 0 ? split(out, /\n+/) : [],
+		(s) => ({ name: s, mode: option(s, "mode"), network: option(s, "network") })));
 }
 let ifaces = list_ifaces();
 // Радио есть, но iface не сгенерирован (редкий lkm-случай) — попробовать и перечислить снова (как v1).

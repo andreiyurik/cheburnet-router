@@ -36,6 +36,7 @@ test-engine:
 # Тесты shell-скриптов роутера с изоляцией через фейки (без сети/пакетов): ретраи и код выхода bootstrap.
 test-shell:
 	@bash tests/bootstrap-test.sh
+	@bash tests/setup-command-test.sh
 
 # T2.5 — поведение split-routing на живом ядре БЕЗ роутера/QEMU/VPN (форвард-путь в netns):
 # direct→WAN, остальное→туннель, kill-switch антиутечка при мёртвом туннеле — для awg0 и singtun0.

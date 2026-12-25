@@ -11,6 +11,8 @@ function validate_password(pw) {
 		push(errors, "пароль не задан");
 	else if (length(pw) < MIN_PASSWORD_LEN)
 		push(errors, sprintf("пароль короче %d символов", MIN_PASSWORD_LEN));
+	else if (match(pw, /[[:cntrl:]]/))
+		push(errors, "пароль: без переносов строк и служебных символов");
 	return { ok: length(errors) == 0, errors: errors };
 }
 

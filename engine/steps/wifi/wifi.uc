@@ -61,4 +61,10 @@ function build_wifi_plan(ifaces, opts) {
 	return { ok: true, errors: [], teardown: teardown, setup: setup, applied: true };
 }
 
-export { quote, validate_wifi, build_wifi_plan };
+function home_ifaces(ifaces) {
+	let own = filter(ifaces, (i) => i.mode != "sta");
+	let home = filter(own, (i) => length(i.network ?? "") == 0 || "lan" in split(i.network, " "));
+	return map(length(home) > 0 ? home : own, (i) => i.name);
+}
+
+export { quote, validate_wifi, home_ifaces, build_wifi_plan };

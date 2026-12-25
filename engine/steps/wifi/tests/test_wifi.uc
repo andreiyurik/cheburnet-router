@@ -2,7 +2,7 @@
 //   ucode -R engine/steps/wifi/tests/test_wifi.uc
 
 import { test, eq, ok, deep_eq, summary } from "../../../lib/assert.uc";
-import { validate_wifi, build_wifi_plan } from "../wifi.uc";
+import { validate_wifi, home_ifaces, build_wifi_plan } from "../wifi.uc";
 
 // --- валидация (граница доверия) ---
 
@@ -91,6 +91,18 @@ test("раздача на радио, занятом приёмом, настр�
 test("validate_wifi: перенос строки не проходит в uci batch", () => {
 	ok(!validate_wifi("Home\nset x.y=z", "password123").ok);
 	ok(!validate_wifi("Home", "password\n123").ok);
+});
+
+test("home_ifaces: гостевая сеть и подключение к чужому Wi-Fi не меняются", () => {
+	deep_eq(home_ifaces([
+		{ name: "default_radio0", mode: "ap", network: "lan" },
+		{ name: "guest", mode: "ap", network: "guest" },
+		{ name: "cheburnet_uplink", mode: "sta", network: "cheburnet_wifi" },
+		{ name: "both", mode: "ap", network: "guest lan" },
+		{ name: "bare", mode: "ap", network: "" },
+	]), [ "default_radio0", "both", "bare" ]);
+	deep_eq(home_ifaces([ { name: "only", mode: "ap", network: "home" }, { name: "up", mode: "sta", network: "wwan" } ]), [ "only" ]);
+	deep_eq(home_ifaces([]), []);
 });
 
 exit(summary());

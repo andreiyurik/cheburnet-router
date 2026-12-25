@@ -25,12 +25,24 @@ const UBUS_STATUS = {
 
 // call(object, method, params) → данные ответа метода. Бросает Error с понятным текстом при
 // сетевой/JSON-RPC/ubus-ошибке — экраны ловят и показывают пользователю.
+// ШРАМ: после перезагрузки роутера старую сессию отвергает даже анонимный status → вместо панели открывался мастер.
 export async function call(object, method, params = {}) {
+  const used = session;
+  try {
+    return await send(used, object, method, params);
+  } catch (e) {
+    if (used === NULL_SESSION || !isAccessDenied(e)) throw e;
+    if (session === used) logout();
+    return send(session, object, method, params);
+  }
+}
+
+async function send(sid, object, method, params) {
   const body = {
     jsonrpc: '2.0',
     id: nextId++,
     method: 'call',
-    params: [session, object, method, params],
+    params: [sid, object, method, params],
   };
 
   let res;

@@ -48,6 +48,8 @@
                     "refresh_subscription",
                     "delete_subscription",
                     "set_lan_ip",
+                    "set_wifi",
+                    "set_root_password",
                     "setup_scan",
                     "setup_join",
                     "uplink_scan",

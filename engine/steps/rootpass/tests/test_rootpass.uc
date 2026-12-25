@@ -21,4 +21,8 @@ test("8+ символов → валиден", () => {
 	eq(validate_password("correct horse battery").ok, true, "длинная фраза с пробелами");
 });
 
+test("перенос строки в пароле → невалиден: passwd прочитал бы только начало", () => {
+	eq(validate_password("12345678\nrest").ok, false);
+});
+
 exit(summary());

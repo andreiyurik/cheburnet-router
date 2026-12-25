@@ -16,6 +16,7 @@ import { sh, run_stdin, shellquote } from "../lib/proc.uc";
 import { list_descriptor, validate_request, requires_token, make_error } from "./ubus.uc";
 import { cidr_overlap, suggest_lan, valid_lan_ip, lan_move_error } from "../preflight/preflight.uc";
 import { validate_wifi } from "../steps/wifi/wifi.uc";
+import { validate_password } from "../steps/rootpass/rootpass.uc";
 import { set_names, default_opts } from "../routing/routing.uc";
 import { default_provider, describe, catalog_for_ui } from "../steps/doh/providers.uc";
 import { owned_sections as dns_owned_sections } from "../steps/dns/dns.uc";
@@ -509,6 +510,27 @@ function m_join(v) {
 	chmod(PAYLOAD_FILE, 0o600);
 	writefile(PAYLOAD_FILE, sprintf("%J", { ssid: v.ssid, band: v.band, security: v.security, key: v.key, lan_ip: v.lan_ip }));
 	respond({ status: "started", pid: spawn_bg(sprintf("%s join < %s", engine_cli("steps/uplink/apply.uc"), PAYLOAD_FILE), "uplink") });
+}
+
+function m_set_wifi(v) {
+	if (pid_alive())
+		respond(make_error("операция уже выполняется"));
+	let creds = validate_wifi(v.ssid, v.key);
+	if (!creds.ok)
+		respond(make_error(join("; ", creds.errors)));
+	writefile(PAYLOAD_FILE, "");
+	chmod(PAYLOAD_FILE, 0o600);
+	writefile(PAYLOAD_FILE, sprintf("%J", { ssid: v.ssid, key: v.key }));
+	respond({ status: "started", pid: spawn_bg(sprintf("sleep 2; %s < %s", engine_cli("steps/wifi/apply.uc"), PAYLOAD_FILE), "wifi") });
+}
+
+function m_set_root_password(v) {
+	let check = validate_password(v.password);
+	if (!check.ok)
+		respond(make_error(join("; ", check.errors)));
+	if (run_step(engine_cli("steps/rootpass/apply.uc"), sprintf("%J", { root_password: v.password })) != 0)
+		respond(make_error("роутер не принял пароль, прежний действует"));
+	respond({ status: "ok" });
 }
 
 function m_leave() {
@@ -1023,6 +1045,8 @@ else if (method == "refresh_subscription")  m_refresh_subscription();
 else if (method == "delete_subscription")   m_delete_subscription();
 else if (method == "apply_lan_ip")          m_move_lan(v);
 else if (method == "set_lan_ip")            m_move_lan(v);
+else if (method == "set_wifi")              m_set_wifi(v);
+else if (method == "set_root_password")     m_set_root_password(v);
 else if (method == "install")               m_install(v);
 else if (method == "install_progress")      m_install_progress();
 else if (method == "install_cancel")        m_install_cancel(v);

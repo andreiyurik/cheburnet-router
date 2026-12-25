@@ -91,6 +91,27 @@ describe('login/logout: жизненный цикл admin-сессии', () => {
     expect(isLoggedIn()).toBe(false);
   });
 
+  it('роутер перезагрузился: старый вход забыт, запрос повторён гостем', async () => {
+    fetchReturns({ result: [0, { ubus_rpc_session: 'stale' }] });
+    await login('correct-pass');
+    const mock = vi.fn(async (_url, { body }) => ({
+      ok: true,
+      json: async () => (JSON.parse(body).params[0] === 'stale'
+        ? { error: { code: -32002, message: 'Access denied' } }
+        : { result: [0, { installed: true }] }),
+    }));
+    vi.stubGlobal('fetch', mock);
+    expect(await cheburnet('status')).toEqual({ installed: true });
+    expect(isLoggedIn()).toBe(false);
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it('гостю отказано: повторов нет', async () => {
+    const mock = fetchReturns({ error: { code: -32002, message: 'Access denied' } });
+    await expect(cheburnet('get_domains')).rejects.toThrow('Access denied');
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
   it('logout: возвращаемся к анонимной сессии', async () => {
     fetchReturns({ result: [0, { ubus_rpc_session: 'abc123' }] });
     await login('correct-pass');

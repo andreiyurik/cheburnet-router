@@ -42,7 +42,6 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import TriangleAlert from '@lucide/svelte/icons/triangle-exclamation-point';
   import LogOut from '@lucide/svelte/icons/log-out';
-  import Wifi from '@lucide/svelte/icons/wifi';
   import Heart from '@lucide/svelte/icons/heart';
 
   let { onReinstall } = $props();
@@ -116,6 +115,7 @@
   async function refresh() {
     try {
       s = await cheburnet('status');
+      loggedIn = isLoggedIn();
       if (!busy && !loginOpen) providerSel = s.dns_provider ?? '';
       if (action === REPAIR_DONE && heroKind(s) !== 'up') action = '';
       error = '';
@@ -622,15 +622,9 @@
     {@render pageTitle('Настройки')}
     {#if !loggedIn}<LoginGate text="Чтобы менять настройки, введите пароль роутера." onLogin={() => askLogin()} />{/if}
     <Card.Root variant="flush">
-      {#if s.wireless_present}
-        <Item.Root class="rounded-none">
-          <Item.Media variant="icon"><Wifi /></Item.Media>
-          <Item.Content>
-            <Item.Title class="text-base font-semibold">Wi-Fi</Item.Title>
-            <Item.Description>{s.ssid || 'имя не задано'}</Item.Description>
-          </Item.Content>
-        </Item.Root>
-      {/if}
+      {#await import('../components/Access.svelte') then { default: Access }}
+        <Access wireless={s.wireless_present} ssid={s.ssid} onDenied={askLogin} onChanged={refresh} />
+      {/await}
       <Item.Root class="rounded-none">
         <Item.Media variant="icon"><RotateCcw /></Item.Media>
         <Item.Content>

@@ -31,6 +31,8 @@
 | `check_lan_conflict` | read | anon | нынешний адрес (`lan_ip`), пересечение LAN/WAN-подсетей (`cidr_overlap`), свободный адрес `suggest_ip` |
 | `apply_lan_ip` | write | anon + **токен** | сменить адрес роутера из мастера: `lan_move_error` → фон `steps/uplink/apply.uc lan <ip>` (маска и дополнительные адреса сохраняются) |
 | `set_lan_ip` | write | admin | то же из панели, после установки |
+| `set_wifi` | write | admin | имя и пароль Wi-Fi: фон `steps/wifi/apply.uc` через 2 с, чтобы ответ успел дойти до браузера; гостевые сети не меняются |
+| `set_root_password` | write | admin | пароль роутера через `steps/rootpass/apply.uc` |
 | `install` | write | anon + **токен** | фон `install/run.uc` (preflight→snapshot→шаги→health→commit/rollback); `accept_risk:true` — пропустить soft-провалы preflight (флеш/RAM) по решению владельца |
 | `install_progress` | read | anon | шаг + хвост лога + done/result (для poll'а мастера и фоновых операций) |
 | `install_cancel` | write | anon + **токен** | прервать установку: kill process-group → дождаться смерти → маркер `cancelled` → откат через `run.uc --rollback` |

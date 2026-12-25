@@ -11,6 +11,8 @@ ubus-обработчик, ACL, веб-мастер), компилировать
 | `engine/` (без `tests/`, `README.md`, `run-tests.sh`) | `/usr/share/cheburnet/engine/` | движок на ucode |
 | `package/cheburnet/files/rpcd-cheburnet.sh` | `/usr/libexec/rpcd/cheburnet` | shim, запускающий обработчик |
 | `engine/ubus/rpcd-acl.json` | `/usr/share/rpcd/acl.d/cheburnet.json` | ACL (выведена из реестра) |
+| `package/cheburnet/files/cheburnet-setup.sh` | `/usr/sbin/cheburnet-setup` | смена пароля роутера и Wi-Fi из SSH |
+| `package/cheburnet/files/upgrade-keep` | `/lib/upgrade/keep.d/cheburnet` | что OpenWrt сохраняет при обновлении прошивки и в резервной копии |
 | `package/cheburnet/files/web/` | `/www/cheburnet/` | веб-мастер (SPA на Svelte, собранный бандл из `web/`) |
 
 **Почему shim, а не обработчик напрямую.** rpcd сканирует только `/usr/libexec/rpcd/`, но

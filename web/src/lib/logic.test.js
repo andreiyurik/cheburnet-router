@@ -16,6 +16,7 @@ import {
   PROTOCOLS, PROTOCOL_ORDER, protocolList, protocolInfo, confProtocol, componentFail,
   SUPPORT, checkConf,
   moveProfile, lastSwitchText,
+  checkWifi,
 } from './logic.js';
 
 // Контакт поддержки показывается на трёх экранах и вшивается в прошивку на годы. Проверяем
@@ -533,5 +534,11 @@ describe('подписка', () => {
     expect(subscriptionFail('subscription:нет ответа\n')).toBe('нет ответа');
     expect(subscriptionFail('health')).toBe('');
     expect(subscriptionFail(undefined)).toBe('');
+  });
+});
+
+describe('checkWifi: лимит имени считается в байтах, как на роутере', () => {
+  it.each([['x'.repeat(32), true], ['x'.repeat(33), false], ['ж'.repeat(16), true], ['ж'.repeat(17), false], ['', false]])('%s', (ssid, fits) => {
+    expect(checkWifi(ssid, 'password123') === null).toBe(fits);
   });
 });

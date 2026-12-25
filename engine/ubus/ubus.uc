@@ -44,6 +44,13 @@ const REGISTRY = [
 	{ name: "set_lan_ip", access: "write", auth: "admin", token: false, args: [
 		{ name: "ip", type: "string", required: true, maxlen: 15 },
 	] },
+	{ name: "set_wifi", access: "write", auth: "admin", token: false, args: [
+		{ name: "ssid", type: "string", required: true, maxlen: 32 },
+		{ name: "key",  type: "string", required: true, minlen: 8, maxlen: 63 },
+	] },
+	{ name: "set_root_password", access: "write", auth: "admin", token: false, args: [
+		{ name: "password", type: "string", required: true, minlen: 8, maxlen: 128 },
+	] },
 	{ name: "setup_scan", access: "write", auth: "anon", token: true, args: [ TOKEN_ARG ] },
 	{ name: "setup_join", access: "write", auth: "anon", token: true, args: [ ...JOIN_ARGS, TOKEN_ARG ] },
 	{ name: "uplink_scan",  access: "write", auth: "admin", token: false, args: [] },

@@ -27,6 +27,7 @@ POSIX_FILES=(
     bootstrap/wget-via-curl.sh
     engine/run-tests.sh
     package/cheburnet/files/rpcd-cheburnet.sh
+    package/cheburnet/files/cheburnet-setup.sh
     package/cheburnet/files/hotplug-recover.sh
     package/cheburnet/files/hotplug-usb.sh
     tests/qemu/uplink-guest.sh
@@ -40,7 +41,7 @@ POSIX_FILES=(
 # Для надёжной работы в read-only checkout'е: find отбирает по содержимому
 # файла (shebang), не по имени.
 
-BASH_FILES=( tests/lint.sh )
+BASH_FILES=( tests/lint.sh tests/setup-command-test.sh )
 while IFS= read -r f; do
     case "$(head -1 "$f" 2>/dev/null)" in
         '#!/usr/bin/env bash'|'#!/bin/bash'|'#!/usr/bin/bash')

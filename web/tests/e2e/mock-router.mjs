@@ -72,7 +72,7 @@ const NETWORKS = [
   { ssid: 'Офис', bands: { '5g': { signal: -50, security: null } } },
 ];
 const freshLive = () => ({
-  mode: 'home', paused: false, dnsUp: true, dohUp: true, imported: 0, provider: 'adguard',
+  ssid: 'TestWifi', mode: 'home', paused: false, dnsUp: true, dohUp: true, imported: 0, provider: 'adguard',
   repairs: true, fail: {}, offline: false, sessionDead: false, wireless: true, bgPolls: 2,
   uplink: { active: 'cable', can_wifi: true, wifi: null }, networks: NETWORKS, scanFails: false,
   lan: { ip: '192.168.1.1', wan: '10.0.0.5/24', conflict: false },
@@ -85,6 +85,7 @@ const profView = () => ({
   active: prof.active, auto: prof.auto, open: prof.open === true, home: prof.home ?? null, max: 32, subscription: live.subscribed ? { host: 'sub.example.com' } : null, last_switch: prof.last_switch,
 });
 
+const NO_SESSION = '0'.repeat(32);
 const ADMIN_METHODS = new Set([
   'pause_protection', 'resume_protection',
   'set_mode', 'update_list', 'service_restart', 'set_dns_provider',
@@ -97,6 +98,7 @@ const ADMIN_METHODS = new Set([
   // он говорит о привычках дома, поэтому не отдаётся без сессии.
   'get_domains', 'set_domains',
   'check_profile', 'set_open_fallback', 'set_subscription', 'refresh_subscription', 'delete_subscription',
+  'set_wifi', 'set_root_password',
   'set_lan_ip', 'uplink_scan', 'uplink_join', 'uplink_leave',
   'list_profiles', 'add_profile', 'rename_profile', 'update_profile_conf', 'delete_profile',
   'order_profiles', 'activate_profile', 'set_failover',
@@ -135,7 +137,7 @@ function ubusReply(method, args, session) {
           tunnel_health: vpnDown ? 'down' : 'up',
           // У legacy Full-тира рукопожатия НЕТ — поле обязано быть null, как на живом роутере.
           awg_handshake_age: protocol === 'awg' ? (vpnDown ? null : 12) : null,
-          dns_up: live.dnsUp, doh_up: live.dohUp, ssid: 'TestWifi',
+          dns_up: live.dnsUp, doh_up: live.dohUp, ssid: live.ssid,
         }),
       }];
     // Фоновые операции панели: старт → done за 2 поллинга, исход по bgResult.
@@ -145,6 +147,9 @@ function ubusReply(method, args, session) {
       bg = { polls: 0, method, args };
       lastBg = { method, args };
       return [0, { status: 'started', pid: 555 }];
+    case 'set_root_password':
+      return [0, { status: 'ok' }];
+    case 'set_wifi':
     case 'uplink_scan':
     case 'uplink_join':
     case 'uplink_leave':
@@ -323,6 +328,7 @@ function ubusReply(method, args, session) {
         if (bgResult === 'ok') {
           // Сброс возвращает роутер в ненастроенное состояние — как на живой системе.
           if (op.method === 'factory_reset') installed = false;
+          if (op.method === 'set_wifi') live.ssid = op.args.ssid;
           // switch_to_<id> → активным становится <id>.
           const sw = op.method.match(/^switch_to_(.+)$/);
           if (sw) protocol = sw[1];
@@ -451,6 +457,11 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) body += chunk;
     const rpc = JSON.parse(body);
     const [session, object, method, args] = rpc.params;
+    if (live.sessionDead && session !== NO_SESSION) {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, error: { code: -32002, message: 'Access denied' } }));
+      return;
+    }
     let result;
     if (object === 'cheburnet') {
       result = ubusReply(method, args ?? {}, session);

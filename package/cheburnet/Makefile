@@ -76,6 +76,12 @@ define Package/cheburnet/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/cheburnet-xray.init $(1)/etc/init.d/cheburnet-xray
 
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/cheburnet-setup.sh $(1)/usr/sbin/cheburnet-setup
+
+	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/upgrade-keep $(1)/lib/upgrade/keep.d/cheburnet
+
 	# ACL движка (выведена из реестра методов; см. engine/ubus/acl.uc).
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) $(CHEBURNET_REPO)/engine/ubus/rpcd-acl.json $(1)/usr/share/rpcd/acl.d/cheburnet.json

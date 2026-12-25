@@ -552,6 +552,35 @@ test("переключение протокола не выглядит уста
 	}
 });
 
+test("смена Wi-Fi: шаг получает имя и пароль, пароль не остаётся на диске", () => {
+	reset_sb();
+	let dir = SB + "/engine-wifi", key = "it's \"q\" \\ $HOME";
+	sh(sprintf("mkdir -p %s/steps/wifi", shq(dir)));
+	writefile(dir + "/steps/wifi/apply.uc", sprintf("import { writefile, stdin } from 'fs'; writefile('%s/wifi-args', stdin.read('all'));\n", SB));
+	eq(rpc("set_wifi", { ssid: "Дом", key }, { engine: dir }).status, "started");
+	eq(rpc("status", {}).installing, false);
+	err_has(rpc("set_wifi", { ssid: "Home", key: "password123" }), "операция уже выполняется", "вторая смена ждёт");
+	sh("sleep 3");
+	let got = json(readfile(SB + "/wifi-args"));
+	eq(got.ssid, "Дом");
+	eq(got.key, key);
+	eq(access(STATE + "/install-payload.json") ? true : false, false);
+	err_has(rpc("set_wifi", { ssid: "Ho\nme", key: "password123" }), "без переносов строк", "мусор");
+});
+
+test("смена пароля роутера: успех, отказ шага и перенос строки", () => {
+	for (let c in [ [ 0, false ], [ 1, true ] ]) {
+		reset_sb();
+		let dir = SB + "/engine-pass";
+		sh(sprintf("mkdir -p %s/steps/rootpass", shq(dir)));
+		writefile(dir + "/steps/rootpass/apply.uc", sprintf("print('шум\\n'); exit(%d);\n", c[0]));
+		let r = rpc("set_root_password", { password: "password123" }, { engine: dir });
+		if (c[1]) err_has(r, "прежний действует", "отказ");
+		else eq(r.status, "ok");
+	}
+	err_has(rpc("set_root_password", { password: "12345678\nx" }), "без переносов строк", "перенос");
+});
+
 test("смена адреса: мусор отбит до запуска движка", () => {
 	reset_sb();
 	for (let ip in [ "10.0.0.1", "192.168.2.255", "192.168.2.1;id" ])

@@ -150,6 +150,21 @@ export function canOverride(report) {
   return report?.passed !== true && report?.overridable === true;
 }
 
+export function checkRootPass(pass, again) {
+  if (pass.length < MIN_PASS) return { error: `Пароль роутера — минимум ${MIN_PASS} символов.`, field: 'rootPass' };
+  if (pass !== again) return { error: 'Пароли роутера не совпадают.', field: 'rootPass2' };
+  return null;
+}
+
+export function checkWifi(ssid, key) {
+  const bytes = new TextEncoder().encode(ssid).length;
+  if (bytes < 1 || bytes > SSID_MAX)
+    return { error: `Имя Wi-Fi (SSID) — от 1 до ${SSID_MAX} символов, русских букв — до ${SSID_MAX / 2}.`, field: 'ssid' };
+  if (key.length < WIFI_KEY_MIN || key.length > WIFI_KEY_MAX)
+    return { error: `Пароль Wi-Fi — от ${WIFI_KEY_MIN} до ${WIFI_KEY_MAX} символов.`, field: 'wifiKey' };
+  return null;
+}
+
 // validateSetup(f) → { error, field } | { args } — проверка полей Setup и сборка аргументов install.
 // field (conf|rootPass|rootPass2|ssid|wifiKey|token) — Setup подсвечивает и прокручивает к
 // нему: на длинной форме ошибка у кнопки оказывалась за два экрана от поля. f — поля формы Setup.
@@ -163,10 +178,8 @@ export function validateSetup(f) {
   if (confError) return { error: confError, field: 'conf' };
 
   // Пароль НЕ обрезаем (в нём могут быть значимые пробелы) — сравниваем как есть.
-  if (f.rootPass.length < MIN_PASS)
-    return { error: `Пароль роутера — минимум ${MIN_PASS} символов.`, field: 'rootPass' };
-  if (f.rootPass !== f.rootPass2)
-    return { error: 'Пароли роутера не совпадают.', field: 'rootPass2' };
+  const passError = checkRootPass(f.rootPass, f.rootPass2);
+  if (passError) return passError;
 
   // Wi-Fi: собираем только если секция показана и (обязательна ИЛИ хоть одно поле заполнено).
   // Пароль Wi-Fi НЕ обрезаем (значимые пробелы); SSID — да (крайние пробелы — частая опечатка).
@@ -175,10 +188,8 @@ export function validateSetup(f) {
     const ssidTrim = f.ssid.trim();
     const wifiFilled = ssidTrim.length > 0 || f.wifiKey.length > 0;
     if (f.wifiRequired || wifiFilled) {
-      if (ssidTrim.length < 1 || ssidTrim.length > SSID_MAX)
-        return { error: `Имя Wi-Fi (SSID) — от 1 до ${SSID_MAX} символов.`, field: 'ssid' };
-      if (f.wifiKey.length < WIFI_KEY_MIN || f.wifiKey.length > WIFI_KEY_MAX)
-        return { error: `Пароль Wi-Fi — от ${WIFI_KEY_MIN} до ${WIFI_KEY_MAX} символов.`, field: 'wifiKey' };
+      const wifiError = checkWifi(ssidTrim, f.wifiKey);
+      if (wifiError) return wifiError;
       wifiArgs = { ssid: ssidTrim, wifi_key: f.wifiKey };
     }
   }

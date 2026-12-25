@@ -240,6 +240,19 @@ test("подписка: до установки по коду, после — т
 	eq(validate_request("set_subscription", {}).ok, false);
 });
 
+test("Wi-Fi и пароль роутера меняет только вошедший владелец", () => {
+	eq(validate_request("set_wifi", { ssid: "Home", key: "password123" }).ok, true);
+	eq(validate_request("set_wifi", { ssid: "Home" }).ok, false);
+	eq(validate_request("set_wifi", { ssid: "Home", key: "short" }).ok, false);
+	eq(validate_request("set_root_password", { password: "password123" }).ok, true);
+	eq(validate_request("set_root_password", { password: "short" }).ok, false);
+	for (let m in [ "set_wifi", "set_root_password" ]) {
+		eq(requires_token(m), false, m);
+		ok(index(acl_split().admin.write, m) >= 0, m);
+		ok(index(acl_split().unauth.write, m) < 0, m);
+	}
+});
+
 test("set_lan_ip: после установки адрес меняет только вошедший владелец, без кода", () => {
 	eq(validate_request("set_lan_ip", { ip: "192.168.2.1" }).ok, true);
 	eq(validate_request("set_lan_ip", {}).ok, false);
